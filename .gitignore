@@ -15,3 +15,9 @@ wheels/
 sample.pdf
 app.zip
 tests.zip
+
+# Local project plans and progress notes
+/implementations/
+/Master-Project-Plan.md
+/Master-Project-Plan.txt
+/PROJECT_HANDOFF.md
