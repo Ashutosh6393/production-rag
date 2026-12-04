@@ -14,6 +14,7 @@ def generate_point_id(
     *,
     tenant_id: str,
     document_id: str,
+    version_id: str | None = None,
     chunk_id: str,
 ) -> str:
     """Generate a deterministic Qdrant point ID."""
@@ -23,6 +24,8 @@ def generate_point_id(
         "document_id": _validate_identifier(document_id, "document_id"),
         "chunk_id": _validate_identifier(chunk_id, "chunk_id"),
     }
+    if version_id is not None:
+        identifiers["version_id"] = _validate_identifier(version_id, "version_id")
 
     identity = json.dumps(
         identifiers,
@@ -39,6 +42,7 @@ def build_point(
     *,
     tenant_id: str,
     document_id: str,
+    version_id: str | None = None,
     embedding_model: str,
 ) -> PointStruct:
     """Convert an embedded chunk into a Qdrant point."""
@@ -48,6 +52,8 @@ def build_point(
 
     tenant_id = _validate_identifier(tenant_id, "tenant_id")
     document_id = _validate_identifier(document_id, "document_id")
+    if version_id is not None:
+        version_id = _validate_identifier(version_id, "version_id")
     embedding_model = _validate_identifier(embedding_model, "embedding_model")
 
     chunk = embedded_chunk.chunk
@@ -55,22 +61,24 @@ def build_point(
     point_id = generate_point_id(
         tenant_id=tenant_id,
         document_id=document_id,
+        version_id=version_id,
         chunk_id=chunk.chunk_id,
     )
 
-    payload = _serialize_payload(
-        {
-            "tenant_id": tenant_id,
-            "document_id": document_id,
-            "chunk_id": chunk.chunk_id,
-            "chunk_index": chunk.chunk_index,
-            "text": chunk.text,
-            "source_name": chunk.source_name,
-            "page_numbers": list(chunk.page_numbers),
-            "metadata": chunk.metadata,
-            "embedding_model": embedding_model,
-        }
-    )
+    payload_data = {
+        "tenant_id": tenant_id,
+        "document_id": document_id,
+        "chunk_id": chunk.chunk_id,
+        "chunk_index": chunk.chunk_index,
+        "text": chunk.text,
+        "source_name": chunk.source_name,
+        "page_numbers": list(chunk.page_numbers),
+        "metadata": chunk.metadata,
+        "embedding_model": embedding_model,
+    }
+    if version_id is not None:
+        payload_data["version_id"] = version_id
+    payload = _serialize_payload(payload_data)
 
 
     return PointStruct(

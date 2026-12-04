@@ -15,6 +15,7 @@ class VectorStore(ABC):
         *,
         tenant_id: str,
         document_id: str,
+        version_id: str | None = None,
     ) -> None:
         """Insert or update the embedded chunks belonging to a document.
 
@@ -22,6 +23,7 @@ class VectorStore(ABC):
             embedded_document: Chunks and their corresponding embedding vectors.
             tenant_id: Identifier of the tenant that owns the document.
             document_id: Stable identifier of the source document.
+            version_id: Optional immutable version identifier.
         """
 
         raise NotImplementedError
@@ -42,6 +44,7 @@ class VectorStore(ABC):
         *,
         tenant_id: str,
         document_id: str,
+        version_id: str | None = None,
         expected_chunk_ids: Sequence[str],
     ) -> IndexVerificationResult:
         """Verify that all expected chunk IDs exist for the specified document."""

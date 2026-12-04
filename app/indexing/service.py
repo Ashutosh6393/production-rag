@@ -23,6 +23,7 @@ class IndexingService:
         *,
         tenant_id: str,
         document_id: str,
+        version_id: str | None = None,
     ) -> IndexingResult:
         """Upsert a document and verify that every expected chunk is searchable by ID."""
 
@@ -31,6 +32,8 @@ class IndexingService:
 
         self._validate_identifier(tenant_id, "tenant_id")
         self._validate_identifier(document_id, "document_id")
+        if version_id is not None:
+            self._validate_identifier(version_id, "version_id")
 
         expected_chunk_ids = tuple(
             embedded_chunk.chunk.chunk_id
@@ -42,11 +45,13 @@ class IndexingService:
             embedded_document,
             tenant_id=tenant_id,
             document_id=document_id,
+            version_id=version_id,
         )
 
         verification = self._vector_store.verify_document(
             tenant_id=tenant_id,
             document_id=document_id,
+            version_id=version_id,
             expected_chunk_ids=expected_chunk_ids,
         )
 

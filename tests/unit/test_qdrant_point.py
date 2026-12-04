@@ -73,6 +73,40 @@ def test_generate_point_id_differs_between_documents():
     assert first != second
 
 
+def test_generate_point_id_differs_between_versions():
+    first = generate_point_id(
+        tenant_id="tenant-1",
+        document_id="doc-1",
+        version_id="version-1",
+        chunk_id="chunk-1",
+    )
+    second = generate_point_id(
+        tenant_id="tenant-1",
+        document_id="doc-1",
+        version_id="version-2",
+        chunk_id="chunk-1",
+    )
+
+    assert first != second
+
+
+def test_generate_point_id_is_stable_for_same_version():
+    first = generate_point_id(
+        tenant_id="tenant-1",
+        document_id="doc-1",
+        version_id="version-1",
+        chunk_id="chunk-1",
+    )
+    second = generate_point_id(
+        tenant_id="tenant-1",
+        document_id="doc-1",
+        version_id="version-1",
+        chunk_id="chunk-1",
+    )
+
+    assert first == second
+
+
 def test_build_point_creates_correct_point(embedded_chunk: EmbeddedChunk):
     point = build_point(
         embedded_chunk,
@@ -95,6 +129,24 @@ def test_build_point_creates_correct_point(embedded_chunk: EmbeddedChunk):
     assert point.payload["chunk_id"] == embedded_chunk.chunk.chunk_id
     assert point.payload["embedding_model"] == "text-embedding-3-small"
     assert point.payload["text"] == embedded_chunk.chunk.text
+
+
+def test_build_point_keeps_version_identity(embedded_chunk: EmbeddedChunk):
+    point = build_point(
+        embedded_chunk,
+        tenant_id="tenant-1",
+        document_id="doc-1",
+        version_id="version-1",
+        embedding_model="text-embedding-3-small",
+    )
+
+    assert point.payload["version_id"] == "version-1"
+    assert point.id == generate_point_id(
+        tenant_id="tenant-1",
+        document_id="doc-1",
+        version_id="version-1",
+        chunk_id=embedded_chunk.chunk.chunk_id,
+    )
 
 
 def test_generate_point_id_rejects_empty_identifiers():

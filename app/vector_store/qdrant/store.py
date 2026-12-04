@@ -62,6 +62,7 @@ class QdrantVectorStore(VectorStore):
         *,
         tenant_id: str,
         document_id: str,
+        version_id: str | None = None,
     ) -> None:
         """Insert or replace all chunks belonging to a document."""
 
@@ -70,6 +71,8 @@ class QdrantVectorStore(VectorStore):
 
         self._validate_identifier(tenant_id, "tenant_id")
         self._validate_identifier(document_id, "document_id")
+        if version_id is not None:
+            self._validate_identifier(version_id, "version_id")
 
         if not embedded_document.chunks:
             raise ValueError("embedded_document must contain at least one chunk")
@@ -85,6 +88,7 @@ class QdrantVectorStore(VectorStore):
                 embedded_chunk,
                 tenant_id=tenant_id,
                 document_id=document_id,
+                version_id=version_id,
                 embedding_model=embedded_document.model_name,
             )
             for embedded_chunk in embedded_document.chunks
@@ -94,6 +98,7 @@ class QdrantVectorStore(VectorStore):
             generate_point_id(
                 tenant_id=tenant_id,
                 document_id=document_id,
+                version_id=version_id,
                 chunk_id=item.chunk.chunk_id,
             )
             for item in embedded_document.chunks
@@ -105,6 +110,7 @@ class QdrantVectorStore(VectorStore):
                 client,
                 tenant_id=tenant_id,
                 document_id=document_id,
+                version_id=version_id,
             )
 
             # Upsert new points. Existing IDs are overwritten.
@@ -164,12 +170,14 @@ class QdrantVectorStore(VectorStore):
         *,
         tenant_id: str,
         document_id: str,
+        version_id: str | None = None,
     ) -> set[str]:
         """Retrieve all existing point IDs for a document."""
 
         document_filter = self._build_document_filter(
             tenant_id=tenant_id,
             document_id=document_id,
+            version_id=version_id,
         )
 
         point_ids: set[str] = set()
@@ -199,33 +207,32 @@ class QdrantVectorStore(VectorStore):
         *,
         tenant_id: str,
         document_id: str,
+        version_id: str | None = None,
     ) -> Filter:
         """Build a tenant-scoped document filter."""
 
-        return Filter(
-            must=[
-                FieldCondition(
-                    key="tenant_id",
-                    match=MatchValue(value=tenant_id),
-                ),
-                FieldCondition(
-                    key="document_id",
-                    match=MatchValue(value=document_id),
-                ),
-            ]
-        )
+        conditions = [
+            FieldCondition(key="tenant_id", match=MatchValue(value=tenant_id)),
+            FieldCondition(key="document_id", match=MatchValue(value=document_id)),
+        ]
+        if version_id is not None:
+            conditions.append(FieldCondition(key="version_id", match=MatchValue(value=version_id)))
+        return Filter(must=conditions)
 
     def verify_document(
         self,
         *,
         tenant_id: str,
         document_id: str,
+        version_id: str | None = None,
         expected_chunk_ids: Sequence[str],
     ) -> IndexVerificationResult:
         """Verify the exact chunk set stored for a tenant's document."""
 
         self._validate_identifier(tenant_id, "tenant_id")
         self._validate_identifier(document_id, "document_id")
+        if version_id is not None:
+            self._validate_identifier(version_id, "version_id")
 
         if isinstance(expected_chunk_ids, (str, bytes)) or not isinstance(
             expected_chunk_ids, Sequence
@@ -248,6 +255,7 @@ class QdrantVectorStore(VectorStore):
         document_filter = self._build_document_filter(
             tenant_id=tenant_id,
             document_id=document_id,
+            version_id=version_id,
         )
 
         client = self._client_manager.get_client()
@@ -259,12 +267,15 @@ class QdrantVectorStore(VectorStore):
                 records = []
             else:
                 while True:
+                    payload_fields = ["tenant_id", "document_id", "chunk_id"]
+                    if version_id is not None:
+                        payload_fields.insert(2, "version_id")
                     records, next_offset = client.scroll(
                         collection_name=self._collection_name,
                         scroll_filter=document_filter,
                         limit=256,
                         offset=offset,
-                        with_payload=["tenant_id", "document_id", "chunk_id"],
+                        with_payload=payload_fields,
                         with_vectors=False,
                     )
 
@@ -280,6 +291,7 @@ class QdrantVectorStore(VectorStore):
                         if (
                             payload.get("tenant_id") != tenant_id
                             or payload.get("document_id") != document_id
+                            or (version_id is not None and payload.get("version_id") != version_id)
                             or not isinstance(chunk_id, str)
                             or not chunk_id
                         ):
@@ -290,6 +302,7 @@ class QdrantVectorStore(VectorStore):
                         expected_point_id = generate_point_id(
                             tenant_id=tenant_id,
                             document_id=document_id,
+                            version_id=version_id,
                             chunk_id=chunk_id,
                         )
                         if str(record.id) != expected_point_id:

@@ -55,8 +55,9 @@ class FakeVectorStore(VectorStore):
         *,
         tenant_id: str,
         document_id: str,
+        version_id: str | None = None,
     ) -> None:
-        self.upsert_calls.append((embedded_document, tenant_id, document_id))
+        self.upsert_calls.append((embedded_document, tenant_id, document_id, version_id))
         if self.upsert_error is not None:
             raise self.upsert_error
 
@@ -78,10 +79,11 @@ class FakeVectorStore(VectorStore):
         *,
         tenant_id: str,
         document_id: str,
+        version_id: str | None = None,
         expected_chunk_ids,
     ) -> IndexVerificationResult:
         self.verification_calls.append(
-            (tenant_id, document_id, tuple(expected_chunk_ids))
+            (tenant_id, document_id, version_id, tuple(expected_chunk_ids))
         )
         if self.verification_error is not None:
             raise self.verification_error
@@ -126,11 +128,27 @@ def test_indexes_and_verifies_document(
     assert result.verified_chunk_count == 2
 
     assert vector_store.upsert_calls == [
-        (embedded_document, "tenant-1", "doc-1")
+        (embedded_document, "tenant-1", "doc-1", None)
     ]
     assert vector_store.verification_calls == [
-        ("tenant-1", "doc-1", ("chunk-1", "chunk-2"))
+        ("tenant-1", "doc-1", None, ("chunk-1", "chunk-2"))
     ]
+
+
+def test_indexes_and_verifies_the_requested_version(
+    indexing_service: IndexingService,
+    vector_store: FakeVectorStore,
+    embedded_document: EmbeddedDocument,
+) -> None:
+    indexing_service.index(
+        embedded_document,
+        tenant_id="tenant-1",
+        document_id="doc-1",
+        version_id="version-1",
+    )
+
+    assert vector_store.upsert_calls[0][3] == "version-1"
+    assert vector_store.verification_calls[0][2] == "version-1"
 
 
 def test_does_not_verify_when_upsert_fails(

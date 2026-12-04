@@ -114,6 +114,30 @@ def test_upserts_document(
     client.delete.assert_not_called()
 
 
+def test_upsert_is_scoped_to_the_given_version(
+    store: QdrantVectorStore,
+    client: Mock,
+    embedded_document: EmbeddedDocument,
+) -> None:
+    client.scroll.return_value = ([], None)
+
+    store.upsert_document(
+        embedded_document,
+        tenant_id="tenant-1",
+        document_id="doc-1",
+        version_id="version-1",
+    )
+
+    point = client.upsert.call_args.kwargs["points"][0]
+    assert point.payload["version_id"] == "version-1"
+    conditions = client.scroll.call_args.kwargs["scroll_filter"].must
+    assert {item.key: item.match.value for item in conditions} == {
+        "tenant_id": "tenant-1",
+        "document_id": "doc-1",
+        "version_id": "version-1",
+    }
+
+
 def test_deletes_stale_chunks_after_upsert(
     store: QdrantVectorStore,
     client: Mock,
@@ -545,6 +569,41 @@ def test_verify_document_confirms_exact_chunk_set(
     kwargs = client.scroll.call_args.kwargs
     assert kwargs["with_payload"] == ["tenant_id", "document_id", "chunk_id"]
     assert kwargs["with_vectors"] is False
+
+
+def test_verify_document_checks_only_the_requested_version(
+    store: QdrantVectorStore,
+    client: Mock,
+) -> None:
+    version_id = "version-1"
+    point_id = generate_point_id(
+        tenant_id="tenant-1",
+        document_id="doc-1",
+        version_id=version_id,
+        chunk_id="chunk-1",
+    )
+    client.collection_exists.return_value = True
+    client.scroll.return_value = (
+        [SimpleNamespace(id=point_id, payload={"tenant_id": "tenant-1", "document_id": "doc-1", "version_id": version_id, "chunk_id": "chunk-1"})],
+        None,
+    )
+
+    result = store.verify_document(
+        tenant_id="tenant-1",
+        document_id="doc-1",
+        version_id=version_id,
+        expected_chunk_ids=("chunk-1",),
+    )
+
+    assert result.is_verified is True
+    conditions = client.scroll.call_args.kwargs["scroll_filter"].must
+    assert {item.key: item.match.value for item in conditions}["version_id"] == version_id
+    assert client.scroll.call_args.kwargs["with_payload"] == [
+        "tenant_id",
+        "document_id",
+        "version_id",
+        "chunk_id",
+    ]
 
 
 def test_verify_document_reports_missing_chunks(
