@@ -12,7 +12,7 @@ from app.db.base import Base
 def _migration_module():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
-    revision = script.get_revision("head")
+    revision = script.get_revision("0001_document_lifecycle")
     assert revision is not None
     return revision.module
 

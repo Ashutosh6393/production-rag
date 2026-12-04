@@ -11,6 +11,7 @@ class DocumentVersion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "document_versions"
     __table_args__ = (
         UniqueConstraint("document_id", "id", name="document_id_id"),
+        UniqueConstraint("tenant_id", "document_id", "id", name="tenant_document_version_identity"),
         UniqueConstraint("document_id", "version_number", name="document_id_version_number"),
         UniqueConstraint("source_object_key"),
         CheckConstraint("version_number > 0", name="version_number_positive"),
