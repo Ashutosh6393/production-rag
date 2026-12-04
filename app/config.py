@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import AnyHttpUrl, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,6 +27,10 @@ class Settings(BaseSettings):
     database_pool_timeout_seconds: float = Field(default=30, gt=0, le=300)
     database_pool_recycle_seconds: int = Field(default=1800, gt=0, le=86400)
     database_pool_pre_ping: bool = True
+    local_api_key: SecretStr | None = None
+    local_upload_directory: Path = Path("data/uploads")
+    local_max_upload_bytes: int = Field(default=10 * 1024 * 1024, gt=0, le=100 * 1024 * 1024)
+    local_max_pdf_pages: int = Field(default=100, gt=0, le=1000)
 
 
 @lru_cache(maxsize=1)

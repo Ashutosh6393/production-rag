@@ -7,6 +7,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.routes.documents import require_local_api_key
+from app.api.routes.documents import router as documents_router
 from app.config import get_settings
 from app.db.session import Database
 from app.vector_store.exceptions import VectorStoreError
@@ -16,6 +18,7 @@ from app.vector_store.qdrant.client import QdrantClientManager
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
+    require_local_api_key(settings)
     database = Database(settings)
     try:
         qdrant = QdrantClientManager(settings)
@@ -25,6 +28,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
     application.state.database = database
     application.state.qdrant = qdrant
+    application.state.settings = settings
     try:
         yield
     finally:
@@ -35,6 +39,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="prod-rag", lifespan=lifespan)
+app.include_router(documents_router)
 
 
 @app.get("/health")

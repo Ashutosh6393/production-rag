@@ -45,7 +45,10 @@ class FakeQdrant:
 
 
 def _use_fake_services(monkeypatch, database: FakeDatabase, qdrant: FakeQdrant) -> None:
-    settings = Settings(database_url="postgresql+asyncpg://user:pass@localhost:5432/test")
+    settings = Settings(
+        database_url="postgresql+asyncpg://user:pass@localhost:5432/test",
+        local_api_key="readiness-test-key",
+    )
     monkeypatch.setattr(api_app, "get_settings", lambda: settings)
     monkeypatch.setattr(api_app, "Database", lambda _: database)
     monkeypatch.setattr(api_app, "QdrantClientManager", lambda _: qdrant)
@@ -113,7 +116,10 @@ def test_liveness_stays_healthy_when_database_is_down(monkeypatch) -> None:
 
 def test_startup_closes_database_if_qdrant_client_cannot_start(monkeypatch) -> None:
     database = FakeDatabase()
-    settings = Settings(database_url="postgresql+asyncpg://user:pass@localhost:5432/test")
+    settings = Settings(
+        database_url="postgresql+asyncpg://user:pass@localhost:5432/test",
+        local_api_key="readiness-test-key",
+    )
     monkeypatch.setattr(api_app, "get_settings", lambda: settings)
     monkeypatch.setattr(api_app, "Database", lambda _: database)
     monkeypatch.setattr(
@@ -129,7 +135,11 @@ def test_startup_closes_database_if_qdrant_client_cannot_start(monkeypatch) -> N
 
 
 def test_startup_reports_missing_database_url(monkeypatch) -> None:
-    monkeypatch.setattr(api_app, "get_settings", lambda: Settings(database_url=None))
+    monkeypatch.setattr(
+        api_app,
+        "get_settings",
+        lambda: Settings(database_url=None, local_api_key="readiness-test-key"),
+    )
 
     with pytest.raises(DatabaseConfigurationError, match="DATABASE_URL is required"), TestClient(api_app.app):
         pass

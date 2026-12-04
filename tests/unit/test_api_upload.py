@@ -1,0 +1,307 @@
+from contextlib import asynccontextmanager
+from pathlib import Path
+from uuid import uuid4
+
+import pymupdf
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from sqlalchemy.exc import SQLAlchemyError
+
+import app.api.app as api_app
+from app.config import Settings
+from app.db.models.document import Document
+from app.db.models.document_version import DocumentVersion
+from app.db.models.enums import DocumentVersionStatus
+from app.db.models.tenant import Tenant
+
+
+class FakeConnection:
+    async def execute(self, statement) -> None:
+        assert str(statement) == "SELECT 1"
+
+
+class FakeEngine:
+    async def connect(self):
+        return FakeConnectionContext()
+
+
+class FakeConnectionContext:
+    async def __aenter__(self):
+        return FakeConnection()
+
+    async def __aexit__(self, *_args) -> None:
+        pass
+
+
+class FakeSession:
+    def __init__(self, tenant: Tenant | None = None, fail: bool = False) -> None:
+        self.tenant = tenant or Tenant(name="Local", slug="local")
+        self.tenant.id = self.tenant.id or uuid4()
+        self.tenant_exists = tenant is not None or not fail
+        self.document: Document | None = None
+        self.version: DocumentVersion | None = None
+        self.fail = fail
+
+    def in_transaction(self) -> bool:
+        return True
+
+    async def scalar(self, statement):
+        sql = str(statement)
+        if "tenants.slug" in sql:
+            return self.tenant if self.tenant_exists else None
+        if "max(document_versions.version_number)" in sql:
+            return 0
+        if "document_versions.tenant_id" in sql and self.version is not None:
+            return self.version
+        if "documents.tenant_id" in sql and self.document is not None:
+            return self.document
+        return None
+
+    def add(self, item) -> None:
+        if isinstance(item, Tenant):
+            self.tenant = item
+            self.tenant_exists = True
+        elif isinstance(item, Document):
+            self.document = item
+        elif isinstance(item, DocumentVersion):
+            self.version = item
+
+    async def flush(self) -> None:
+        if self.fail:
+            raise SQLAlchemyError("database write failed")
+        for item in (self.tenant, self.document, self.version):
+            if item is not None and item.id is None:
+                item.id = uuid4()
+
+
+class FakeSessionFactory:
+    def __init__(self, session: FakeSession) -> None:
+        self.session = session
+
+    @asynccontextmanager
+    async def begin(self):
+        yield self.session
+
+
+class FakeDatabase:
+    def __init__(self, session: FakeSession) -> None:
+        self.engine = FakeEngine()
+        self.session_factory = FakeSessionFactory(session)
+
+    async def dispose(self) -> None:
+        pass
+
+
+class FakeQdrant:
+    def health_check(self) -> bool:
+        return True
+
+    def close(self) -> None:
+        pass
+
+
+def _pdf_bytes(page_count: int = 1) -> bytes:
+    document = pymupdf.open()
+    for page_number in range(page_count):
+        page = document.new_page()
+        page.insert_text((72, 72), f"Page {page_number + 1}")
+    data = document.tobytes()
+    document.close()
+    return data
+
+
+def _client(
+    monkeypatch,
+    tmp_path: Path,
+    *,
+    session: FakeSession | None = None,
+    raise_server_exceptions: bool = True,
+    **settings_overrides,
+):
+    settings = Settings(
+        database_url="postgresql+asyncpg://user:pass@localhost:5432/test",
+        local_api_key=SecretStr("test-local-api-key"),
+        local_upload_directory=tmp_path,
+        **settings_overrides,
+    )
+    monkeypatch.setattr(api_app, "get_settings", lambda: settings)
+    monkeypatch.setattr(api_app, "Database", lambda _: FakeDatabase(session or FakeSession()))
+    monkeypatch.setattr(api_app, "QdrantClientManager", lambda _: FakeQdrant())
+    return TestClient(api_app.app, raise_server_exceptions=raise_server_exceptions)
+
+
+def test_valid_pdf_is_saved_and_queued_with_generated_name(monkeypatch, tmp_path) -> None:
+    session = FakeSession()
+    client = _client(monkeypatch, tmp_path, session=session)
+
+    with client:
+        response = client.post(
+            "/documents",
+            content=_pdf_bytes(),
+            headers={
+                "Content-Type": "application/pdf",
+                "X-Filename": "quarterly report.pdf",
+                "X-API-Key": "test-local-api-key",
+            },
+        )
+
+    assert response.status_code == 201
+    assert response.json()["status"] == "QUEUED"
+    assert "source_object_key" not in response.json()
+    assert session.document is not None
+    assert session.document.title == "quarterly report"
+    assert session.version is not None
+    assert session.version.original_filename == "quarterly report.pdf"
+    assert session.version.status is DocumentVersionStatus.QUEUED
+    saved_files = list(tmp_path.glob("*.pdf"))
+    assert len(saved_files) == 1
+    assert saved_files[0].name != "quarterly report.pdf"
+
+
+def test_upload_creates_the_local_tenant_when_missing(monkeypatch, tmp_path) -> None:
+    session = FakeSession()
+    session.tenant_exists = False
+    client = _client(monkeypatch, tmp_path, session=session)
+
+    with client:
+        response = client.post(
+            "/documents",
+            content=_pdf_bytes(),
+            headers={
+                "Content-Type": "application/pdf",
+                "X-Filename": "report.pdf",
+                "X-API-Key": "test-local-api-key",
+            },
+        )
+
+    assert response.status_code == 201
+    assert session.tenant_exists is True
+    assert session.tenant.name == "Local"
+    assert session.tenant.slug == "local"
+    assert session.document.tenant_id == session.tenant.id
+
+
+@pytest.mark.parametrize(
+    ("headers", "body", "expected_status"),
+    [
+        ({"Content-Type": "text/plain", "X-Filename": "doc.pdf"}, b"text", 415),
+        ({"Content-Type": "application/pdf", "X-Filename": "doc.txt"}, b"%PDF-1.7", 415),
+        ({"Content-Type": "application/pdf", "X-Filename": "doc.pdf"}, b"not a pdf", 400),
+        ({"Content-Type": "application/pdf", "X-Filename": "../doc.pdf"}, b"%PDF-1.7", 422),
+        ({"Content-Type": "application/pdf", "X-Filename": "doc.pdf"}, b"", 400),
+    ],
+)
+def test_invalid_upload_is_rejected_without_saving(monkeypatch, tmp_path, headers, body, expected_status) -> None:
+    client = _client(monkeypatch, tmp_path)
+    headers["X-API-Key"] = "test-local-api-key"
+
+    with client:
+        response = client.post("/documents", content=body, headers=headers)
+
+    assert response.status_code == expected_status
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_upload_requires_the_configured_api_key(monkeypatch, tmp_path) -> None:
+    client = _client(monkeypatch, tmp_path)
+
+    with client:
+        response = client.post(
+            "/documents",
+            content=_pdf_bytes(),
+            headers={"Content-Type": "application/pdf", "X-Filename": "doc.pdf"},
+        )
+
+    assert response.status_code == 401
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_upload_rejects_a_wrong_api_key(monkeypatch, tmp_path) -> None:
+    client = _client(monkeypatch, tmp_path)
+
+    with client:
+        response = client.post(
+            "/documents",
+            content=_pdf_bytes(),
+            headers={
+                "Content-Type": "application/pdf",
+                "X-Filename": "doc.pdf",
+                "X-API-Key": "wrong-key",
+            },
+        )
+
+    assert response.status_code == 401
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("api_key", [None, "", "change-me"])
+def test_startup_rejects_missing_or_placeholder_api_key(monkeypatch, tmp_path, api_key) -> None:
+    settings = Settings(
+        database_url="postgresql+asyncpg://user:pass@localhost:5432/test",
+        local_api_key=SecretStr(api_key) if api_key is not None else None,
+        local_upload_directory=tmp_path,
+    )
+    monkeypatch.setattr(api_app, "get_settings", lambda: settings)
+
+    with pytest.raises(RuntimeError, match="LOCAL_API_KEY"), TestClient(api_app.app):
+        pass
+
+
+def test_upload_rejects_body_over_byte_limit(monkeypatch, tmp_path) -> None:
+    client = _client(monkeypatch, tmp_path, local_max_upload_bytes=10)
+
+    with client:
+        response = client.post(
+            "/documents",
+            content=_pdf_bytes(),
+            headers={
+                "Content-Type": "application/pdf",
+                "X-Filename": "doc.pdf",
+                "X-API-Key": "test-local-api-key",
+            },
+        )
+
+    assert response.status_code == 413
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_upload_rejects_pdf_over_page_limit(monkeypatch, tmp_path) -> None:
+    client = _client(monkeypatch, tmp_path, local_max_pdf_pages=1)
+
+    with client:
+        response = client.post(
+            "/documents",
+            content=_pdf_bytes(page_count=2),
+            headers={
+                "Content-Type": "application/pdf",
+                "X-Filename": "doc.pdf",
+                "X-API-Key": "test-local-api-key",
+            },
+        )
+
+    assert response.status_code == 413
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_database_failure_removes_the_saved_pdf(monkeypatch, tmp_path) -> None:
+    client = _client(
+        monkeypatch,
+        tmp_path,
+        session=FakeSession(fail=True),
+        raise_server_exceptions=False,
+    )
+
+    with client:
+        response = client.post(
+            "/documents",
+            content=_pdf_bytes(),
+            headers={
+                "Content-Type": "application/pdf",
+                "X-Filename": "doc.pdf",
+                "X-API-Key": "test-local-api-key",
+            },
+        )
+
+    assert response.status_code == 500
+    assert list(tmp_path.iterdir()) == []

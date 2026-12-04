@@ -1,0 +1,117 @@
+import hashlib
+import hmac
+from pathlib import Path
+from uuid import uuid4
+
+import pymupdf
+from fastapi import APIRouter, Header, HTTPException, Request
+from sqlalchemy import select
+
+from app.config import Settings
+from app.db.lifecycle import DocumentLifecycleService
+from app.db.models.document import Document
+from app.db.models.enums import DocumentVersionStatus
+from app.db.models.tenant import Tenant
+
+router = APIRouter()
+_PLACEHOLDER_KEYS = {"change-me", "changeme", "your-api-key", "local-dev-only"}
+
+
+def require_local_api_key(settings: Settings) -> str:
+    key = settings.local_api_key.get_secret_value() if settings.local_api_key is not None else ""
+    if not key.strip() or key.strip().lower() in _PLACEHOLDER_KEYS:
+        raise RuntimeError("LOCAL_API_KEY must be set to a non-empty, non-placeholder value.")
+    return key
+
+
+@router.post("/documents", status_code=201)
+async def upload_document(
+    request: Request,
+    x_api_key: str = Header(default=""),
+    x_filename: str = Header(default=""),
+) -> dict[str, str | int]:
+    settings: Settings = request.app.state.settings
+    expected_key = require_local_api_key(settings)
+    if not hmac.compare_digest(x_api_key.encode("utf-8"), expected_key.encode("utf-8")):
+        raise HTTPException(status_code=401, detail="Invalid API key.")
+
+    if request.headers.get("content-type", "").split(";", maxsplit=1)[0].strip().lower() != "application/pdf":
+        raise HTTPException(status_code=415, detail="Content-Type must be application/pdf.")
+    if not x_filename or len(x_filename) > 255 or any(char in x_filename for char in ("/", "\\", "\0")):
+        raise HTTPException(status_code=422, detail="X-Filename must be a plain PDF filename.")
+    if Path(x_filename).suffix.lower() != ".pdf":
+        raise HTTPException(status_code=415, detail="X-Filename must end in .pdf.")
+
+    content_length = request.headers.get("content-length")
+    if content_length is not None and content_length.isdecimal() and int(content_length) > settings.local_max_upload_bytes:
+        raise HTTPException(status_code=413, detail="PDF exceeds the upload size limit.")
+
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > settings.local_max_upload_bytes:
+            raise HTTPException(status_code=413, detail="PDF exceeds the upload size limit.")
+    if not body.startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="The request body is not a valid PDF.")
+
+    try:
+        pdf = pymupdf.open(stream=bytes(body), filetype="pdf")
+    except (pymupdf.FileDataError, pymupdf.EmptyFileError):
+        raise HTTPException(status_code=400, detail="The request body is not a valid PDF.") from None
+    with pdf:
+        if not pdf.is_pdf or pdf.needs_pass or pdf.page_count == 0:
+            raise HTTPException(status_code=400, detail="The PDF is empty, encrypted, or invalid.")
+        if pdf.page_count > settings.local_max_pdf_pages:
+            raise HTTPException(status_code=413, detail="PDF exceeds the page limit.")
+
+    filename = x_filename.strip()
+    title = filename[:-4].strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="X-Filename must have a non-empty name.")
+
+    storage_directory = settings.local_upload_directory.resolve()
+    storage_directory.mkdir(parents=True, exist_ok=True)
+    source_object_key = f"{uuid4().hex}.pdf"
+    source_path = storage_directory / source_object_key
+    source_path.write_bytes(body)
+
+    database = request.app.state.database
+    lifecycle = DocumentLifecycleService()
+    try:
+        async with database.session_factory.begin() as session:
+            tenant = await session.scalar(select(Tenant).where(Tenant.slug == "local"))
+            if tenant is None:
+                tenant = Tenant(name="Local", slug="local")
+                session.add(tenant)
+                await session.flush()
+
+            document = Document(tenant_id=tenant.id, title=title)
+            session.add(document)
+            await session.flush()
+            version = await lifecycle.allocate_version(
+                session,
+                tenant_id=tenant.id,
+                document_id=document.id,
+            )
+            version.original_filename = filename
+            version.media_type = "application/pdf"
+            version.source_object_key = source_object_key
+            version.content_sha256 = hashlib.sha256(body).hexdigest()
+            version.size_bytes = len(body)
+            await lifecycle.transition_version(
+                session,
+                tenant_id=tenant.id,
+                version_id=version.id,
+                target_status=DocumentVersionStatus.QUEUED,
+            )
+    except BaseException:
+        source_path.unlink(missing_ok=True)
+        raise
+
+    return {
+        "document_id": str(document.id),
+        "version_id": str(version.id),
+        "version_number": version.version_number,
+        "title": title,
+        "status": version.status.value,
+    }
