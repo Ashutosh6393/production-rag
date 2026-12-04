@@ -292,6 +292,35 @@ def test_process_pdf(tmp_path: Path) -> None:
     assert result.embedded_document.dimensions == 3
 
 
+def test_process_uses_original_filename_for_chunk_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    extraction = make_extraction("Some extracted document text.")
+    service, embedding_service = make_test_ingestion_service(extraction)
+    embedding_service.embed.return_value = EmbeddingBatchResult(
+        model_name="test-model",
+        vectors=((0.1, 0.2, 0.3),),
+    )
+    monkeypatch.setattr(
+        "app.ingestion.service.split_document",
+        lambda result, **_kwargs: [
+            make_chunk("chunk-001", 0, "chunk text").model_copy(update={"source_name": result.source_name})
+        ],
+    )
+
+    result = service.process(Path("generated-id.pdf"), source_name="quarterly report.pdf")
+
+    assert result.extraction.source_name == "quarterly report.pdf"
+    assert result.embedded_document.chunks[0].chunk.source_name == "quarterly report.pdf"
+
+
+def test_process_rejects_blank_source_name() -> None:
+    service, embedding_service = make_test_ingestion_service(make_extraction("Some document text."))
+
+    with pytest.raises(ValueError, match="source_name cannot be empty"):
+        service.process(Path("generated-id.pdf"), source_name="  ")
+
+    embedding_service.embed.assert_not_called()
+
+
 def test_detector_is_required() -> None:
     with pytest.raises(TypeError):
         IngestionService(

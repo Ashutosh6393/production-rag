@@ -101,6 +101,22 @@ class FakeQdrant:
         pass
 
 
+class FakeDocumentProcessor:
+    def __init__(self, session: FakeSession | None = None, error: Exception | None = None) -> None:
+        self.session = session
+        self.error = error
+        self.calls: list[dict] = []
+
+    async def process_version(self, **kwargs) -> None:
+        self.calls.append(kwargs)
+        if self.error is not None:
+            if self.session is not None and self.session.version is not None:
+                self.session.version.status = DocumentVersionStatus.FAILED
+            raise self.error
+        if self.session is not None and self.session.version is not None:
+            self.session.version.status = DocumentVersionStatus.READY
+
+
 def _pdf_bytes(page_count: int = 1) -> bytes:
     document = pymupdf.open()
     for page_number in range(page_count):
@@ -117,6 +133,7 @@ def _client(
     *,
     session: FakeSession | None = None,
     raise_server_exceptions: bool = True,
+    processor_error: Exception | None = None,
     **settings_overrides,
 ):
     settings = Settings(
@@ -126,7 +143,10 @@ def _client(
         **settings_overrides,
     )
     monkeypatch.setattr(api_app, "get_settings", lambda: settings)
-    monkeypatch.setattr(api_app, "Database", lambda _: FakeDatabase(session or FakeSession()))
+    active_session = session or FakeSession()
+    processor = FakeDocumentProcessor(active_session, processor_error)
+    monkeypatch.setattr(api_app, "DocumentProcessingService", lambda **_kwargs: processor, raising=False)
+    monkeypatch.setattr(api_app, "Database", lambda _: FakeDatabase(active_session))
     monkeypatch.setattr(api_app, "QdrantClientManager", lambda _: FakeQdrant())
     return TestClient(api_app.app, raise_server_exceptions=raise_server_exceptions)
 
@@ -134,11 +154,12 @@ def _client(
 def test_valid_pdf_is_saved_and_queued_with_generated_name(monkeypatch, tmp_path) -> None:
     session = FakeSession()
     client = _client(monkeypatch, tmp_path, session=session)
+    pdf_bytes = _pdf_bytes()
 
     with client:
         response = client.post(
             "/documents",
-            content=_pdf_bytes(),
+            content=pdf_bytes,
             headers={
                 "Content-Type": "application/pdf",
                 "X-Filename": "quarterly report.pdf",
@@ -147,16 +168,23 @@ def test_valid_pdf_is_saved_and_queued_with_generated_name(monkeypatch, tmp_path
         )
 
     assert response.status_code == 201
-    assert response.json()["status"] == "QUEUED"
+    assert response.json()["status"] == "READY"
     assert "source_object_key" not in response.json()
     assert session.document is not None
     assert session.document.title == "quarterly report"
     assert session.version is not None
     assert session.version.original_filename == "quarterly report.pdf"
-    assert session.version.status is DocumentVersionStatus.QUEUED
+    assert session.version.status is DocumentVersionStatus.READY
     saved_files = list(tmp_path.glob("*.pdf"))
     assert len(saved_files) == 1
     assert saved_files[0].name != "quarterly report.pdf"
+    processor = client.app.state.document_processor
+    assert len(processor.calls) == 1
+    assert processor.calls[0]["tenant_id"] == session.tenant.id
+    assert processor.calls[0]["document_id"] == session.document.id
+    assert processor.calls[0]["version_id"] == session.version.id
+    assert processor.calls[0]["source_path"].read_bytes() == pdf_bytes
+    assert processor.calls[0]["source_name"] == "quarterly report.pdf"
 
 
 def test_upload_creates_the_local_tenant_when_missing(monkeypatch, tmp_path) -> None:
@@ -305,3 +333,34 @@ def test_database_failure_removes_the_saved_pdf(monkeypatch, tmp_path) -> None:
 
     assert response.status_code == 500
     assert list(tmp_path.iterdir()) == []
+
+
+def test_processing_failure_returns_failed_version_ids_and_keeps_source(monkeypatch, tmp_path) -> None:
+    session = FakeSession()
+    client = _client(
+        monkeypatch,
+        tmp_path,
+        session=session,
+        processor_error=RuntimeError("embedding provider unavailable"),
+        raise_server_exceptions=False,
+    )
+
+    with client:
+        response = client.post(
+            "/documents",
+            content=_pdf_bytes(),
+            headers={
+                "Content-Type": "application/pdf",
+                "X-Filename": "doc.pdf",
+                "X-API-Key": "test-local-api-key",
+            },
+        )
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "document_id": str(session.document.id),
+        "version_id": str(session.version.id),
+        "status": "FAILED",
+    }
+    assert session.version.status is DocumentVersionStatus.FAILED
+    assert len(list(tmp_path.glob("*.pdf"))) == 1

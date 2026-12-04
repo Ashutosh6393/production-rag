@@ -1,10 +1,12 @@
 import hashlib
 import hmac
+import logging
 from pathlib import Path
 from uuid import uuid4
 
 import pymupdf
 from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from app.config import Settings
@@ -14,6 +16,7 @@ from app.db.models.enums import DocumentVersionStatus
 from app.db.models.tenant import Tenant
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 _PLACEHOLDER_KEYS = {"change-me", "changeme", "your-api-key", "local-dev-only"}
 
 
@@ -24,12 +27,12 @@ def require_local_api_key(settings: Settings) -> str:
     return key
 
 
-@router.post("/documents", status_code=201)
+@router.post("/documents", status_code=201, response_model=None)
 async def upload_document(
     request: Request,
     x_api_key: str = Header(default=""),
     x_filename: str = Header(default=""),
-) -> dict[str, str | int]:
+) -> dict[str, str | int] | JSONResponse:
     settings: Settings = request.app.state.settings
     expected_key = require_local_api_key(settings)
     if not hmac.compare_digest(x_api_key.encode("utf-8"), expected_key.encode("utf-8")):
@@ -108,10 +111,29 @@ async def upload_document(
         source_path.unlink(missing_ok=True)
         raise
 
+    try:
+        await request.app.state.document_processor.process_version(
+            tenant_id=tenant.id,
+            document_id=document.id,
+            version_id=version.id,
+            source_path=source_path,
+            source_name=filename,
+        )
+    except Exception:
+        logger.exception("PDF processing failed for document version %s", version.id)
+        return JSONResponse(
+            status_code=503,
+            content={
+                "document_id": str(document.id),
+                "version_id": str(version.id),
+                "status": "FAILED",
+            },
+        )
+
     return {
         "document_id": str(document.id),
         "version_id": str(version.id),
         "version_number": version.version_number,
         "title": title,
-        "status": version.status.value,
+        "status": DocumentVersionStatus.READY.value,
     }

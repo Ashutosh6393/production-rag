@@ -52,13 +52,17 @@ class IngestionService:
         self.chunk_size = chunk_size
         self.overlap = overlap
 
-    def process(self, source: Path) -> IngestionResult:
+    def process(self, source: Path, *, source_name: str | None = None) -> IngestionResult:
         """Extract, chunk, and generate embeddings for a document."""
 
         document_format = self.detector.detect(source)
         parser = self.registry.get(document_format)
 
         extraction = parser.parse(source)
+        if source_name is not None:
+            if not source_name.strip():
+                raise ValueError("source_name cannot be empty")
+            extraction = extraction.model_copy(update={"source_name": source_name.strip()})
 
         chunks = split_document(
             extraction,
