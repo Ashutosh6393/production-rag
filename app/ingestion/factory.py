@@ -12,13 +12,14 @@ from app.ingestion.service import IngestionService
 def create_ingestion_service(
     *,
     embedding_provider: EmbeddingProvider | None = None,
+    api_key: str | None = None,
 ) -> IngestionService:
     """Build the ingestion service with its required dependencies."""
 
     registry = ParserRegistry()
     registry.register(DocumentFormat.PDF, PDFParser())
 
-    provider = embedding_provider if embedding_provider is not None else OpenAIEmbeddingProvider()
+    provider = embedding_provider if embedding_provider is not None else OpenAIEmbeddingProvider(api_key=api_key)
 
     embedding_service = EmbeddingService(
         provider=provider,

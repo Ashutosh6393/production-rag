@@ -15,3 +15,16 @@ The database and Qdrant ports are bound to this computer only. Their data stays 
 ## Upload one PDF
 
 Send the PDF bytes to `POST /documents`. Set `Content-Type: application/pdf`, `X-Filename: report.pdf`, and `X-API-Key` to the value in `.env`. The API keeps the file under a generated name and returns its document and version IDs.
+
+## Search one uploaded PDF
+
+Send `POST /search` with the returned `document_id`, a question, and the same `X-API-Key`. The API searches the document's published version and returns an answer with source pages. If the PDF does not support an answer, `answer` is `null` and `citations` is empty.
+
+```json
+{
+  "document_id": "<document-id-from-upload>",
+  "query": "What is the main policy?"
+}
+```
+
+The local caller can search PDFs uploaded with the same local API key. This prototype does not yet have separate user accounts or document-sharing controls.

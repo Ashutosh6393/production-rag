@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from uuid import UUID
 
 from pydantic import AnyHttpUrl, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -19,6 +20,7 @@ class Settings(BaseSettings):
     qdrant_api_key: SecretStr | None = None
     qdrant_collection_name: str = Field(default="prod_rag_chunks", min_length=1, max_length=128)
     qdrant_timeout_seconds: int = Field(default=10, gt=0, le=120)
+    openai_api_key: SecretStr | None = None
 
     # Keep credentials masked when Settings is logged or inspected.
     database_url: SecretStr | None = None
@@ -28,6 +30,7 @@ class Settings(BaseSettings):
     database_pool_recycle_seconds: int = Field(default=1800, gt=0, le=86400)
     database_pool_pre_ping: bool = True
     local_api_key: SecretStr | None = None
+    local_principal_id: UUID = UUID("00000000-0000-0000-0000-000000000001")
     local_upload_directory: Path = Path("data/uploads")
     local_max_upload_bytes: int = Field(default=10 * 1024 * 1024, gt=0, le=100 * 1024 * 1024)
     local_max_pdf_pages: int = Field(default=100, gt=0, le=1000)

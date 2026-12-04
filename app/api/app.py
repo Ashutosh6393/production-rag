@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.routes.documents import require_local_api_key
 from app.api.routes.documents import router as documents_router
+from app.api.routes.search import router as search_router
 from app.config import get_settings
 from app.db.session import Database
 from app.indexing.service import IndexingService
@@ -32,7 +33,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         vector_store = QdrantVectorStore(qdrant, collection, settings)
         processor = DocumentProcessingService(
             database=database,
-            ingestion_factory=create_ingestion_service,
+            ingestion_factory=lambda: create_ingestion_service(
+                api_key=settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
+            ),
             indexing_service=IndexingService(vector_store),
         )
     except Exception:
@@ -45,6 +48,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.qdrant = qdrant
     application.state.settings = settings
     application.state.document_processor = processor
+    application.state.vector_store = vector_store
     try:
         yield
     finally:
@@ -56,6 +60,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="prod-rag", lifespan=lifespan)
 app.include_router(documents_router)
+app.include_router(search_router)
 
 
 @app.get("/health")

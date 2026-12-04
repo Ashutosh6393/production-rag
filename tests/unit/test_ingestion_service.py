@@ -312,6 +312,16 @@ def test_process_uses_original_filename_for_chunk_source(monkeypatch: pytest.Mon
     assert result.embedded_document.chunks[0].chunk.source_name == "quarterly report.pdf"
 
 
+def test_ingestion_factory_passes_api_key_to_embedding_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider_factory = Mock(return_value=FakeEmbeddingProvider())
+    monkeypatch.setattr("app.ingestion.factory.TokenBatcher", Mock(return_value=Mock()))
+    monkeypatch.setattr("app.ingestion.factory.OpenAIEmbeddingProvider", provider_factory)
+
+    create_ingestion_service(api_key="configured-key")
+
+    provider_factory.assert_called_once_with(api_key="configured-key")
+
+
 def test_process_rejects_blank_source_name() -> None:
     service, embedding_service = make_test_ingestion_service(make_extraction("Some document text."))
 

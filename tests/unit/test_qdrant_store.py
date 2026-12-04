@@ -429,6 +429,26 @@ def test_search_applies_optional_document_filter(store, mock_client):
     }
 
 
+def test_search_applies_published_version_filter(store, mock_client):
+    mock_client.collection_exists.return_value = True
+    mock_client.query_points.return_value.points = []
+
+    store.search(
+        [0.1, 0.2],
+        tenant_id="tenant-1",
+        document_id="doc-1",
+        version_id="version-1",
+    )
+
+    query_filter = mock_client.query_points.call_args.kwargs["query_filter"]
+    filter_values = {condition.key: condition.match.value for condition in query_filter.must}
+    assert filter_values == {
+        "tenant_id": "tenant-1",
+        "document_id": "doc-1",
+        "version_id": "version-1",
+    }
+
+
 def test_search_returns_empty_when_collection_does_not_exist(
     store,
     mock_client,

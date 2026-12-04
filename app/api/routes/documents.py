@@ -12,7 +12,8 @@ from sqlalchemy import select
 from app.config import Settings
 from app.db.lifecycle import DocumentLifecycleService
 from app.db.models.document import Document
-from app.db.models.enums import DocumentVersionStatus
+from app.db.models.document_acl import DocumentACL
+from app.db.models.enums import DocumentACLPrincipalType, DocumentPermission, DocumentVersionStatus
 from app.db.models.tenant import Tenant
 
 router = APIRouter()
@@ -91,6 +92,15 @@ async def upload_document(
             document = Document(tenant_id=tenant.id, title=title)
             session.add(document)
             await session.flush()
+            session.add(
+                DocumentACL(
+                    tenant_id=tenant.id,
+                    document_id=document.id,
+                    principal_type=DocumentACLPrincipalType.USER,
+                    principal_id=settings.local_principal_id,
+                    permission=DocumentPermission.ADMIN,
+                )
+            )
             version = await lifecycle.allocate_version(
                 session,
                 tenant_id=tenant.id,

@@ -11,6 +11,7 @@ def test_settings_load_default_values() -> None:
     assert settings.qdrant_collection_name == "prod_rag_chunks"
     assert settings.qdrant_timeout_seconds == 10
     assert settings.qdrant_api_key is None
+    assert settings.openai_api_key is None
     assert settings.database_url is None
     assert settings.database_pool_size == 5
     assert settings.database_max_overflow == 10
@@ -20,6 +21,7 @@ def test_settings_load_default_values() -> None:
 
 
 def test_settings_load_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
     monkeypatch.setenv("QDRANT_URL", "https://example.qdrant.io")
     monkeypatch.setenv("QDRANT_API_KEY", "test-secret")
     monkeypatch.setenv("QDRANT_COLLECTION_NAME", "test_collection")
@@ -38,6 +40,8 @@ def test_settings_load_environment_variables(monkeypatch: pytest.MonkeyPatch) ->
     assert settings.qdrant_timeout_seconds == 20
     assert settings.qdrant_api_key is not None
     assert settings.qdrant_api_key.get_secret_value() == "test-secret"
+    assert settings.openai_api_key is not None
+    assert settings.openai_api_key.get_secret_value() == "test-openai-key"
     assert isinstance(settings.database_url, SecretStr)
     assert settings.database_url.get_secret_value().endswith("/prod_rag")
     assert settings.database_pool_size == 8

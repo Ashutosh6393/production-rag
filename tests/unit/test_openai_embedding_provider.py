@@ -67,6 +67,17 @@ def test_embed_uses_correct_model_and_parameters(
     )
 
 
+def test_provider_passes_configured_api_key_to_openai(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = Mock()
+    factory = Mock(return_value=client)
+    monkeypatch.setattr("app.ingestion.embeddings.provider.OpenAI", factory)
+
+    provider_with_key = OpenAIEmbeddingProvider(api_key="test-api-key")
+
+    assert provider_with_key._client is client
+    factory.assert_called_once_with(api_key="test-api-key", timeout=30.0, max_retries=0)
+
+
 def test_embed_preserves_input_order(
     provider: OpenAIEmbeddingProvider,
     mock_client: Mock,

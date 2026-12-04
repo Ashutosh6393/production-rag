@@ -58,6 +58,7 @@ class VectorStore(ABC):
         tenant_id: str,
         limit: int = 10,
         document_id: str | None = None,
+        version_id: str | None = None,
     ) -> list[VectorSearchResult]:
         """Search for similar chunks within a tenant's documents."""
         raise NotImplementedError

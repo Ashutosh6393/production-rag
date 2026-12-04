@@ -34,6 +34,7 @@ class FakeVectorStore(VectorStore):
         self.received_tenant_id = None
         self.received_limit = None
         self.received_document_id = None
+        self.received_version_id = None
 
     def upsert_document(
         self,
@@ -59,11 +60,13 @@ class FakeVectorStore(VectorStore):
         tenant_id: str,
         limit: int = 10,
         document_id: str | None = None,
+        version_id: str | None = None,
     ):
         self.received_query_vector = query_vector
         self.received_tenant_id = tenant_id
         self.received_limit = limit
         self.received_document_id = document_id
+        self.received_version_id = version_id
 
         if self.error is not None:
             raise self.error
@@ -160,6 +163,20 @@ def test_forwards_document_filter(
     )
 
     assert vector_store.received_document_id == "document-123"
+
+
+def test_forwards_published_version_filter(
+    retrieval_service: RetrievalService,
+    vector_store: FakeVectorStore,
+) -> None:
+    retrieval_service.retrieve(
+        "What is Redis?",
+        tenant_id="tenant-123",
+        document_id="document-123",
+        version_id="version-456",
+    )
+
+    assert vector_store.received_version_id == "version-456"
 
 
 def test_forwards_custom_limit(

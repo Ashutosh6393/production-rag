@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 import app.api.app as api_app
 from app.config import Settings
 from app.db.models.document import Document
+from app.db.models.document_acl import DocumentACL
 from app.db.models.document_version import DocumentVersion
 from app.db.models.enums import DocumentVersionStatus
 from app.db.models.tenant import Tenant
@@ -41,6 +42,7 @@ class FakeSession:
         self.tenant_exists = tenant is not None or not fail
         self.document: Document | None = None
         self.version: DocumentVersion | None = None
+        self.acl_grants: list[DocumentACL] = []
         self.fail = fail
 
     def in_transaction(self) -> bool:
@@ -62,6 +64,8 @@ class FakeSession:
         if isinstance(item, Tenant):
             self.tenant = item
             self.tenant_exists = True
+        elif isinstance(item, DocumentACL):
+            self.acl_grants.append(item)
         elif isinstance(item, Document):
             self.document = item
         elif isinstance(item, DocumentVersion):
@@ -175,6 +179,10 @@ def test_valid_pdf_is_saved_and_queued_with_generated_name(monkeypatch, tmp_path
     assert session.version is not None
     assert session.version.original_filename == "quarterly report.pdf"
     assert session.version.status is DocumentVersionStatus.READY
+    assert len(session.acl_grants) == 1
+    assert session.acl_grants[0].document_id == session.document.id
+    assert str(session.acl_grants[0].principal_id) == "00000000-0000-0000-0000-000000000001"
+    assert session.acl_grants[0].permission.value == "ADMIN"
     saved_files = list(tmp_path.glob("*.pdf"))
     assert len(saved_files) == 1
     assert saved_files[0].name != "quarterly report.pdf"

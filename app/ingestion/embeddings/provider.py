@@ -30,11 +30,12 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
     MODEL_NAME = "text-embedding-3-small"
     MAX_INPUTS_PER_REQUEST = 2048
 
-    def __init__(self, client: OpenAI | None = None) -> None:
+    def __init__(self, client: OpenAI | None = None, *, api_key: str | None = None) -> None:
         self._client = (
             client
             if client is not None
             else OpenAI(
+                api_key=api_key,
                 timeout=30.0,
                 max_retries=0,
             )

@@ -30,6 +30,7 @@ class RetrievalService:
         tenant_id: str,
         limit: int = 10,
         document_id: str | None = None,
+        version_id: str | None = None,
     ) -> list[VectorSearchResult]:
         """Retrieve the most relevant chunks for a query within a tenant."""
 
@@ -38,6 +39,8 @@ class RetrievalService:
 
         if document_id is not None:
             self._validate_identifier(document_id, "document_id")
+        if version_id is not None:
+            self._validate_identifier(version_id, "version_id")
 
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer between 1 and 100.")
@@ -63,6 +66,7 @@ class RetrievalService:
             tenant_id=tenant_id,
             limit=limit,
             document_id=document_id,
+            version_id=version_id,
         )
 
     @staticmethod

@@ -354,6 +354,7 @@ class QdrantVectorStore(VectorStore):
         tenant_id: str,
         limit: int = 10,
         document_id: str | None = None,
+        version_id: str | None = None,
     ) -> list[VectorSearchResult]:
         """Search for similar chunks within a tenant's documents."""
 
@@ -361,6 +362,8 @@ class QdrantVectorStore(VectorStore):
 
         if document_id is not None:
             self._validate_identifier(document_id, "document_id")
+        if version_id is not None:
+            self._validate_identifier(version_id, "version_id")
 
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer between 1 and 100.")
@@ -404,6 +407,13 @@ class QdrantVectorStore(VectorStore):
                     models.FieldCondition(
                         key="document_id",
                         match=models.MatchValue(value=document_id),
+                    )
+                )
+            if version_id is not None:
+                conditions.append(
+                    models.FieldCondition(
+                        key="version_id",
+                        match=models.MatchValue(value=version_id),
                     )
                 )
 
