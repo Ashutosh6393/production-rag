@@ -172,3 +172,38 @@ async def fail_job(session: AsyncSession, *, job_id: UUID, owner: str, error_cod
         )
         .returning(IngestionJob)
     )
+
+
+async def settle_expired_job(session: AsyncSession, *, job_id: UUID) -> IngestionJob | None:
+    """Settle abandoned work without retrying potentially active index writes."""
+    if not session.in_transaction():
+        raise ValueError("Open a transaction before settling a job.")
+    result = await session.execute(
+        select(IngestionJob, DocumentVersion, Document)
+        .join(DocumentVersion, IngestionJob.document_version_id == DocumentVersion.id)
+        .join(Document, IngestionJob.document_id == Document.id)
+        .where(
+            IngestionJob.id == job_id,
+            IngestionJob.status == IngestionJobStatus.RUNNING,
+            IngestionJob.lease_expires_at <= func.clock_timestamp(),
+        )
+        .with_for_update(of=IngestionJob)
+    )
+    row = result.one_or_none()
+    if row is None:
+        return None
+    job, version, document = row
+    if version.status is DocumentVersionStatus.READY and document.published_version_id == version.id:
+        job.status = IngestionJobStatus.SUCCEEDED
+    elif version.status is DocumentVersionStatus.CANCELLED:
+        job.status = IngestionJobStatus.CANCELLED
+    else:
+        if version.status not in {DocumentVersionStatus.READY, DocumentVersionStatus.FAILED}:
+            version.status = DocumentVersionStatus.FAILED
+        job.status = IngestionJobStatus.FAILED
+        job.last_error_code = "WORKER_LOST"
+    job.completed_at = func.clock_timestamp()
+    job.lease_owner = None
+    job.lease_expires_at = None
+    await session.flush()
+    return job
