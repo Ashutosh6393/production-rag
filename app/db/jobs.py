@@ -71,3 +71,26 @@ async def claim_job(
         )
         .returning(IngestionJob)
     )
+
+async def renew_job_claim(
+    session: AsyncSession, *, job_id: UUID, owner: str, lease: timedelta
+) -> IngestionJob | None:
+    """Renew only a live claim owned by this worker."""
+    if not session.in_transaction():
+        raise ValueError("Open a transaction before renewing a job claim.")
+    if not isinstance(owner, str) or not owner.strip() or len(owner) > 255:
+        raise ValueError("owner must be a nonblank string of at most 255 characters.")
+    if not isinstance(lease, timedelta) or lease <= timedelta(0):
+        raise ValueError("lease must be a positive duration.")
+
+    return await session.scalar(
+        update(IngestionJob)
+        .where(
+            IngestionJob.id == job_id,
+            IngestionJob.status == IngestionJobStatus.RUNNING,
+            IngestionJob.lease_owner == owner,
+            IngestionJob.lease_expires_at > func.clock_timestamp(),
+        )
+        .values(heartbeat_at=func.clock_timestamp(), lease_expires_at=func.clock_timestamp() + lease)
+        .returning(IngestionJob)
+    )
