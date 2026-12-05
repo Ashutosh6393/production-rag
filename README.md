@@ -38,3 +38,5 @@ uv run pytest tests/integration/test_database_transactions.py
 ```
 
 Without `TEST_DATABASE_URL`, these tests are skipped. Unit tests do not require a running PostgreSQL database.
+
+The message-delivery test also needs `TEST_REDIS_URL` for a disposable Redis service. It creates and deletes its own queue. Run it with `uv run pytest tests/integration/test_outbox_redis.py` after setting both test URLs.
