@@ -141,3 +141,58 @@ def test_claim_expiry_starts_when_job_is_claimed(database_url):
             await engine.dispose()
 
     asyncio.run(check())
+
+
+def test_worker_processes_a_job_once(database_url, tmp_path):
+    from sqlalchemy import update
+
+    from app.db.models import IngestionJobStatus
+    from app.workers.processing import process_job
+
+    async def check():
+        engine = create_async_engine(database_url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            tenant_id, document_id = await create_document(factory)
+            async with factory.begin() as session:
+                version = await DocumentLifecycleService().allocate_version(
+                    session, tenant_id=tenant_id, document_id=document_id
+                )
+                version.original_filename = "example.pdf"
+                version.media_type = "application/pdf"
+                version.source_object_key = f"{uuid4().hex}.pdf"
+                version.content_sha256 = "a" * 64
+                version.size_bytes = 1
+                version.status = DocumentVersionStatus.QUEUED
+                await session.flush()
+                job = await enqueue_document(session, tenant_id=tenant_id, document_id=document_id, version_id=version.id)
+                job_id, version_id = job.id, version.id
+
+            class Processor:
+                calls = 0
+
+                async def process_version(self, **kwargs):
+                    self.calls += 1
+                    assert kwargs["tenant_id"] == tenant_id
+                    async with factory.begin() as session:
+                        await session.execute(update(DocumentVersion).where(DocumentVersion.id == version_id).values(
+                            status=DocumentVersionStatus.READY
+                        ))
+                        await session.execute(update(Document).where(Document.id == document_id).values(
+                            published_version_id=version_id
+                        ))
+
+            class Database:
+                session_factory = factory
+
+            processor = Processor()
+            assert await process_job(Database(), processor, tmp_path, tenant_id=tenant_id, job_id=job_id)
+            assert not await process_job(Database(), processor, tmp_path, tenant_id=tenant_id, job_id=job_id)
+            assert processor.calls == 1
+            async with factory() as session:
+                job = await session.get(IngestionJob, job_id)
+                assert job.status is IngestionJobStatus.SUCCEEDED
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
