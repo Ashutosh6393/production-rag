@@ -112,3 +112,52 @@ def test_worker_receives_saved_message(monkeypatch):
         client.delete(queue)
         client.close()
         tasks.celery_app.close()
+
+
+def test_watch_sends_a_message_added_after_start():
+    from app.workers.dispatch import watch_pending
+
+    database_url = os.environ.get("TEST_DATABASE_URL")
+    redis_url = os.environ.get("TEST_REDIS_URL")
+    if not database_url or not redis_url:
+        pytest.skip("Set TEST_DATABASE_URL and TEST_REDIS_URL to disposable test services.")
+    queue = f"watch-test-{uuid4().hex}"
+    client = redis.Redis.from_url(redis_url)
+    app = Celery("watch-test", broker=redis_url)
+
+    async def check():
+        engine = create_async_engine(database_url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        stop = asyncio.Event()
+        watcher = asyncio.create_task(watch_pending(factory, partial(app.send_task, queue=queue), stop=stop, interval=0.05))
+        try:
+            async with factory.begin() as session:
+                tenant = Tenant(name="Watch test", slug=f"test-{uuid4().hex}")
+                session.add(tenant)
+                await session.flush()
+                message = OutboxEvent(tenant_id=tenant.id, event_type="document.ingestion.requested",
+                                      payload={"job_id": str(uuid4())})
+                session.add(message)
+                await session.flush()
+                message_id = message.id
+
+            async def wait_for_message():
+                while True:
+                    value = await asyncio.to_thread(client.lindex, queue, 0)
+                    if value:
+                        return json.loads(value)
+                    await asyncio.sleep(0.05)
+
+            queued = await asyncio.wait_for(wait_for_message(), timeout=60)
+            assert queued["headers"]["id"] == str(message_id)
+        finally:
+            stop.set()
+            await watcher
+            await engine.dispose()
+
+    try:
+        asyncio.run(check())
+    finally:
+        client.delete(queue)
+        client.close()
+        app.close()

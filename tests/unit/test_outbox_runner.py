@@ -80,3 +80,74 @@ def test_broker_url_is_secret():
     settings = Settings(_env_file=None, celery_broker_url="redis://:secret@localhost:6379/0")
     assert "secret" not in repr(settings)
     assert settings.celery_broker_url.get_secret_value().startswith("redis://")
+
+
+def test_watch_checks_again_after_empty_queue(monkeypatch):
+    from app.workers.dispatch import watch_pending
+
+    async def scenario():
+        stop = asyncio.Event()
+        dispatch = AsyncMock(side_effect=[0, 1])
+
+        async def second(*args):
+            if dispatch.await_count == 1:
+                return 0
+            stop.set()
+            return 1
+
+        dispatch.side_effect = second
+        monkeypatch.setattr("app.workers.dispatch.dispatch_pending", dispatch)
+        await asyncio.wait_for(watch_pending(Factory(), Mock(), stop=stop, interval=0.01), timeout=5)
+        assert dispatch.await_count == 2
+
+    asyncio.run(scenario())
+
+
+def test_watch_retries_connection_failure(monkeypatch):
+    from kombu.exceptions import OperationalError
+
+    from app.workers.dispatch import watch_pending
+
+    async def scenario():
+        stop = asyncio.Event()
+        calls = 0
+
+        async def send(*args):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise OperationalError("private connection details")
+            stop.set()
+            return 0
+
+        monkeypatch.setattr("app.workers.dispatch.dispatch_pending", send)
+        await asyncio.wait_for(watch_pending(Factory(), Mock(), stop=stop, interval=0.01), timeout=5)
+        assert calls == 2
+
+    asyncio.run(scenario())
+
+
+def test_watch_does_not_hide_unexpected_errors(monkeypatch):
+    from app.workers.dispatch import watch_pending
+
+    monkeypatch.setattr("app.workers.dispatch.dispatch_pending", AsyncMock(side_effect=ValueError("bad message")))
+    with pytest.raises(ValueError, match="bad message"):
+        asyncio.run(watch_pending(Factory(), Mock(), stop=asyncio.Event(), interval=0.01))
+
+
+def test_watch_runner_closes_resources_on_cancellation(monkeypatch):
+    db = Mock()
+    db.dispose = AsyncMock()
+    broker = Mock()
+    monkeypatch.setattr("app.workers.dispatch.dispatch_pending", AsyncMock(return_value=0))
+
+    async def scenario():
+        task = asyncio.create_task(run_dispatcher(db, broker, watch=True))
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    db.dispose.assert_awaited_once()
+    broker.close.assert_called_once()
