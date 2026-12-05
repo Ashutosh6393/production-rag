@@ -372,3 +372,49 @@ def test_processing_failure_returns_failed_version_ids_and_keeps_source(monkeypa
     }
     assert session.version.status is DocumentVersionStatus.FAILED
     assert len(list(tmp_path.glob("*.pdf"))) == 1
+
+
+def test_background_upload_creates_job_without_processing(monkeypatch, tmp_path) -> None:
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from app.api.routes import documents
+
+    session = FakeSession()
+    job_id = uuid4()
+    create_job = AsyncMock(return_value=type("Job", (), {"id": job_id})())
+    monkeypatch.setattr(documents, "enqueue_document", create_job, raising=False)
+    client = _client(monkeypatch, tmp_path, session=session, background_processing_enabled=True)
+    with client:
+        response = client.post(
+            "/documents", content=_pdf_bytes(),
+            headers={"Content-Type": "application/pdf", "X-Filename": "report.pdf", "X-API-Key": "test-local-api-key"},
+        )
+    assert response.status_code == 202
+    assert response.json() == {
+        "document_id": str(session.document.id), "version_id": str(session.version.id),
+        "job_id": str(job_id), "status": "QUEUED",
+    }
+    assert create_job.await_args.args[0] is session
+    assert create_job.await_args.kwargs == {
+        "tenant_id": session.tenant.id, "document_id": session.document.id, "version_id": session.version.id,
+    }
+    assert session.version.status is DocumentVersionStatus.QUEUED
+    assert len(list(tmp_path.glob("*.pdf"))) == 1
+    assert client.app.state.document_processor.calls == []
+
+
+def test_background_upload_cleans_file_when_job_creation_fails(monkeypatch, tmp_path) -> None:
+    from unittest.mock import AsyncMock
+
+    from app.api.routes import documents
+
+    monkeypatch.setattr(documents, "enqueue_document", AsyncMock(side_effect=RuntimeError("failed")), raising=False)
+    client = _client(monkeypatch, tmp_path, background_processing_enabled=True, raise_server_exceptions=False)
+    with client:
+        response = client.post(
+            "/documents", content=_pdf_bytes(),
+            headers={"Content-Type": "application/pdf", "X-Filename": "report.pdf", "X-API-Key": "test-local-api-key"},
+        )
+    assert response.status_code == 500
+    assert list(tmp_path.iterdir()) == []

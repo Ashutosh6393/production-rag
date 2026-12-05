@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from app.config import Settings
+from app.db.jobs import enqueue_document
 from app.db.lifecycle import DocumentLifecycleService
 from app.db.models.document import Document
 from app.db.models.document_acl import DocumentACL
@@ -81,6 +82,7 @@ async def upload_document(
 
     database = request.app.state.database
     lifecycle = DocumentLifecycleService()
+    job = None
     try:
         async with database.session_factory.begin() as session:
             tenant = await session.scalar(select(Tenant).where(Tenant.slug == "local"))
@@ -117,9 +119,24 @@ async def upload_document(
                 version_id=version.id,
                 target_status=DocumentVersionStatus.QUEUED,
             )
+            if settings.background_processing_enabled:
+                job = await enqueue_document(
+                    session, tenant_id=tenant.id, document_id=document.id, version_id=version.id
+                )
     except BaseException:
         source_path.unlink(missing_ok=True)
         raise
+
+    if job is not None:
+        return JSONResponse(
+            status_code=202,
+            content={
+                "document_id": str(document.id),
+                "version_id": str(version.id),
+                "job_id": str(job.id),
+                "status": DocumentVersionStatus.QUEUED.value,
+            },
+        )
 
     try:
         await request.app.state.document_processor.process_version(

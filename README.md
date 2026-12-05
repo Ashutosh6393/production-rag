@@ -14,7 +14,7 @@ PostgreSQL, Qdrant, and Redis ports are bound to this computer only. Their data 
 
 ## Upload one PDF
 
-Send the PDF bytes to `POST /documents`. Set `Content-Type: application/pdf`, `X-Filename: report.pdf`, and `X-API-Key` to the value in `.env`. The API keeps the file under a generated name and returns its document and version IDs.
+Send the PDF bytes to `POST /documents`. Set `Content-Type: application/pdf`, `X-Filename: report.pdf`, and `X-API-Key` to the value in `.env`. The API keeps the file under a generated name and returns its document and version IDs. By default, it processes the PDF before returning.
 
 ## Search one uploaded PDF
 
@@ -43,7 +43,7 @@ The message-delivery test also needs `TEST_REDIS_URL` for a disposable Redis ser
 
 ## Send waiting job messages
 
-Set `CELERY_BROKER_URL` in `.env` to your Redis address. If you change `REDIS_HOST_PORT`, use the same port in this URL. Run `uv run python -m app.workers.dispatch` to send the currently waiting messages. This command stops when none remain. It uses the `prod_rag_ingestion` queue. Uploads still run synchronously and do not create these messages. The worker can consume this queue, but automatic recovery and retries are not ready.
+Set `CELERY_BROKER_URL` in `.env` to your Redis address. If you change `REDIS_HOST_PORT`, use the same port in this URL. Run `uv run python -m app.workers.dispatch` to send the currently waiting messages. This command stops when none remain. It uses the `prod_rag_ingestion` queue. With background uploads enabled, the worker can consume this queue. Automatic recovery and retries are not ready.
 
 ## Start the local worker
 
@@ -53,4 +53,10 @@ With PostgreSQL, Qdrant, Redis, and the required OpenAI settings available, run:
 uv run celery -A app.workers.tasks:celery_app worker -P solo -Q prod_rag_ingestion
 ```
 
-The worker and API must use the same private upload directory. The current upload route does not create background jobs. The worker is an early local implementation; automatic recovery and retries are not yet wired up.
+The worker and API must use the same private upload directory. The worker is an early local implementation; automatic recovery and retries are not yet wired up.
+
+## Try background uploads
+
+Set `BACKGROUND_PROCESSING_ENABLED=true` in `.env` and restart the API. Uploading a PDF returns HTTP 202 with a job ID and status `QUEUED`. Start the local worker and run the sender command to pass waiting jobs to it. The sender runs once, so run it again after later uploads. Search the document after processing finishes.
+
+This path is experimental. It uses files on the local machine. Automatic retries, recovery, and job-status reads are not available yet.

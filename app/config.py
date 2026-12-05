@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     database_pool_timeout_seconds: float = Field(default=30, gt=0, le=300)
     database_pool_recycle_seconds: int = Field(default=1800, gt=0, le=86400)
     database_pool_pre_ping: bool = True
+    background_processing_enabled: bool = False
     local_api_key: SecretStr | None = None
     local_principal_id: UUID = UUID("00000000-0000-0000-0000-000000000001")
     local_upload_directory: Path = Path("data/uploads")
