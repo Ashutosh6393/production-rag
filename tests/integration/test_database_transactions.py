@@ -1,0 +1,107 @@
+import asyncio
+import os
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.db.jobs import enqueue_document
+from app.db.lifecycle import DocumentLifecycleNotFoundError, DocumentLifecycleService
+from app.db.models import Document, DocumentVersion, DocumentVersionStatus, IngestionJob, OutboxEvent, Tenant
+
+
+@pytest.fixture
+def database_url():
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set TEST_DATABASE_URL to a disposable migrated PostgreSQL database.")
+    return url
+
+
+async def create_document(factory):
+    async with factory.begin() as session:
+        tenant = Tenant(name="Integration test", slug=f"test-{uuid4().hex}")
+        session.add(tenant)
+        await session.flush()
+        document = Document(tenant_id=tenant.id, title="Integration test")
+        session.add(document)
+        await session.flush()
+        return tenant.id, document.id
+
+
+def test_concurrent_allocation_uses_distinct_version_numbers(database_url):
+    async def check():
+        engine = create_async_engine(database_url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            tenant_id, document_id = await create_document(factory)
+
+            async def allocate():
+                async with factory.begin() as session:
+                    version = await DocumentLifecycleService().allocate_version(
+                        session, tenant_id=tenant_id, document_id=document_id
+                    )
+                    await asyncio.sleep(0.1)
+                    return version.version_number
+
+            assert sorted(await asyncio.gather(allocate(), allocate())) == [1, 2]
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_allocation_rejects_a_different_tenant(database_url):
+    async def check():
+        engine = create_async_engine(database_url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            _, document_id = await create_document(factory)
+            other_tenant, _ = await create_document(factory)
+            async with factory.begin() as session:
+                with pytest.raises(DocumentLifecycleNotFoundError):
+                    await DocumentLifecycleService().allocate_version(
+                        session, tenant_id=other_tenant, document_id=document_id
+                    )
+                assert await session.scalar(select(func.count()).select_from(DocumentVersion).where(DocumentVersion.document_id == document_id)) == 0
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
+
+def test_rolling_back_job_also_removes_its_message(database_url):
+    async def check():
+        engine = create_async_engine(database_url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            tenant_id, document_id = await create_document(factory)
+            async with factory.begin() as session:
+                version = await DocumentLifecycleService().allocate_version(
+                    session, tenant_id=tenant_id, document_id=document_id
+                )
+                version.original_filename = "example.pdf"
+                version.media_type = "application/pdf"
+                version.source_object_key = f"{uuid4().hex}.pdf"
+                version.content_sha256 = "a" * 64
+                version.size_bytes = 1
+                version.status = DocumentVersionStatus.QUEUED
+                version_id = version.id
+
+            async with factory() as session, session.begin():
+                await enqueue_document(session, tenant_id=tenant_id, document_id=document_id, version_id=version_id)
+                await session.rollback()
+
+            async with factory() as session:
+                assert await session.scalar(select(func.count()).select_from(IngestionJob).where(
+                    IngestionJob.tenant_id == tenant_id
+                )) == 0
+                assert await session.scalar(select(func.count()).select_from(OutboxEvent).where(
+                    OutboxEvent.tenant_id == tenant_id
+                )) == 0
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
+
