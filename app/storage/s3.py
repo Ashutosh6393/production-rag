@@ -5,6 +5,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+import boto3
+
+from app.config import Settings
+
 
 class S3Storage:
     """Store generated PDF objects in an existing private bucket."""
@@ -14,6 +18,9 @@ class S3Storage:
             raise ValueError("A nonblank bucket is required.")
         self._client = client
         self._bucket = bucket
+
+    def close(self) -> None:
+        self._client.close()
 
     @staticmethod
     def _validate_key(key: str) -> None:
@@ -38,3 +45,23 @@ class S3Storage:
             with path.open("wb") as file:
                 self._client.download_fileobj(self._bucket, key, file)
             yield path
+
+
+def create_s3_storage(settings: Settings) -> S3Storage | None:
+    """Create optional S3 storage using explicit or standard AWS credentials."""
+    if settings.s3_bucket is None or settings.s3_bucket == "":
+        return None
+    if not settings.s3_bucket.strip():
+        raise ValueError("A nonblank bucket is required.")
+    access = settings.s3_access_key.get_secret_value() if settings.s3_access_key else None
+    secret = settings.s3_secret_key.get_secret_value() if settings.s3_secret_key else None
+    if bool(access) != bool(secret):
+        raise ValueError("S3 access and secret keys must both be provided.")
+    client = boto3.client(
+        "s3",
+        endpoint_url=str(settings.s3_endpoint_url) if settings.s3_endpoint_url else None,
+        region_name=settings.s3_region,
+        aws_access_key_id=access,
+        aws_secret_access_key=secret,
+    )
+    return S3Storage(client, settings.s3_bucket)

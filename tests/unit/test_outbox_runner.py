@@ -81,8 +81,8 @@ def test_runner_closes_resources_after_failure(monkeypatch):
 
 
 def test_broker_url_is_secret():
-    settings = Settings(_env_file=None, celery_broker_url="redis://:secret@localhost:6379/0")
-    assert "secret" not in repr(settings)
+    settings = Settings(_env_file=None, celery_broker_url="redis://:private-password-123@localhost:6379/0")
+    assert "private-password-123" not in repr(settings)
     assert settings.celery_broker_url.get_secret_value().startswith("redis://")
 
 
