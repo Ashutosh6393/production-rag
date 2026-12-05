@@ -105,3 +105,39 @@ def test_rolling_back_job_also_removes_its_message(database_url):
 
     asyncio.run(check())
 
+
+
+def test_claim_expiry_starts_when_job_is_claimed(database_url):
+    from datetime import timedelta
+
+    from app.db.jobs import claim_job
+
+    async def check():
+        engine = create_async_engine(database_url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            tenant_id, document_id = await create_document(factory)
+            async with factory.begin() as session:
+                version = await DocumentLifecycleService().allocate_version(
+                    session, tenant_id=tenant_id, document_id=document_id
+                )
+                version.original_filename = "example.pdf"
+                version.media_type = "application/pdf"
+                version.source_object_key = f"{uuid4().hex}.pdf"
+                version.content_sha256 = "a" * 64
+                version.size_bytes = 1
+                version.status = DocumentVersionStatus.QUEUED
+                await session.flush()
+                job = await enqueue_document(session, tenant_id=tenant_id, document_id=document_id, version_id=version.id)
+                job_id = job.id
+
+            async with factory.begin() as session:
+                await session.execute(select(func.now()))
+                await session.execute(select(func.pg_sleep(2)))
+                job = await claim_job(session, job_id=job_id, owner="worker", lease=timedelta(seconds=1))
+                assert job is not None
+                assert job.lease_expires_at > await session.scalar(select(func.clock_timestamp()))
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())

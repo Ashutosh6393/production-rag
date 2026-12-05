@@ -65,16 +65,16 @@ async def claim_job(
         .where(
             IngestionJob.id == job_id,
             IngestionJob.status == IngestionJobStatus.PENDING,
-            IngestionJob.available_at <= func.now(),
+            IngestionJob.available_at <= func.clock_timestamp(),
             IngestionJob.attempt_count < IngestionJob.max_attempts,
         )
         .values(
             status=IngestionJobStatus.RUNNING,
             attempt_count=IngestionJob.attempt_count + 1,
-            started_at=func.now(),
-            heartbeat_at=func.now(),
+            started_at=func.clock_timestamp(),
+            heartbeat_at=func.clock_timestamp(),
             lease_owner=owner,
-            lease_expires_at=func.now() + lease,
+            lease_expires_at=func.clock_timestamp() + lease,
         )
         .returning(IngestionJob)
     )
