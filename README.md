@@ -53,12 +53,12 @@ With PostgreSQL, Qdrant, Redis, and the required OpenAI settings available, run:
 uv run celery -A app.workers.tasks:celery_app worker -P solo -Q prod_rag_ingestion
 ```
 
-The worker and API must use the same private upload directory. The worker is an early local implementation. The watching sender marks expired jobs failed; it does not retry them.
+The worker and API must use the same private upload directory. The worker is an early local implementation. Queue task errors are retried up to five times. The watching sender marks expired jobs failed; it does not restart document processing.
 
 ## Try background uploads
 
 Set `BACKGROUND_PROCESSING_ENABLED=true` in `.env` and restart the API. Uploading a PDF returns HTTP 202 with a job ID and status `QUEUED`. Start the local worker and run `uv run python -m app.workers.dispatch --watch` to send waiting jobs as they arrive. Check `GET /jobs/{job_id}` with the same `X-API-Key` to see the job status. Search the document after the status is `SUCCEEDED`.
 
-This path is experimental. It uses files on the local machine. Interrupted jobs are marked failed by the watching sender. Automatic retries and index cleanup are not available yet.
+This path is experimental. It uses files on the local machine. Interrupted jobs are marked failed by the watching sender. Failed document processing and index cleanup are not retried automatically. A job may remain pending if all queue retries fail before it is claimed.
 
 The live background test uses the configured OpenAI key and makes paid API calls. Set `TEST_LIVE_OPENAI=1`, `TEST_DATABASE_URL`, and `TEST_REDIS_URL` only for disposable test services, then run `uv run pytest tests/integration/test_live_background.py`. It creates and removes a unique Redis queue and Qdrant collection.

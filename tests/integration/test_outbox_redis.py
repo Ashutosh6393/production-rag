@@ -161,3 +161,40 @@ def test_watch_sends_a_message_added_after_start():
         client.delete(queue)
         client.close()
         app.close()
+
+
+def test_worker_retries_a_temporary_failure(monkeypatch):
+    import threading
+
+    from celery.contrib.testing.worker import start_worker
+
+    from app.workers import tasks
+
+    redis_url = os.environ.get("TEST_REDIS_URL")
+    if not redis_url:
+        pytest.skip("Set TEST_REDIS_URL to a disposable Redis service.")
+    queue = f"retry-test-{uuid4().hex}"
+    client = redis.Redis.from_url(redis_url)
+    monkeypatch.setenv("CELERY_BROKER_URL", redis_url)
+    monkeypatch.setattr(tasks.celery_app.conf, "broker_url", redis_url)
+    received = threading.Event()
+    calls = []
+    tenant_id, job_id = uuid4(), uuid4()
+
+    async def run_job(actual_tenant, actual_job):
+        calls.append((actual_tenant, actual_job))
+        if len(calls) == 1:
+            raise RuntimeError("private failure details")
+        received.set()
+        return True
+
+    monkeypatch.setattr(tasks, "run_worker_job", run_job)
+    try:
+        with start_worker(tasks.celery_app, pool="solo", queues=[queue], perform_ping_check=False, shutdown_timeout=30):
+            tasks.celery_app.send_task("app.workers.process_document", args=[str(tenant_id), str(job_id)], queue=queue)
+            assert received.wait(60)
+            assert calls == [(tenant_id, job_id), (tenant_id, job_id)]
+    finally:
+        client.delete(queue)
+        client.close()
+        tasks.celery_app.close()

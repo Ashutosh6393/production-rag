@@ -44,8 +44,8 @@ async def run_worker_job(tenant_id: UUID, job_id: UUID) -> bool:
                 qdrant.close()
 
 
-@celery_app.task(name="app.workers.process_document")
-def process_document(tenant_id: str, job_id: str) -> bool:
+@celery_app.task(bind=True, name="app.workers.process_document")
+def process_document(self, tenant_id: str, job_id: str) -> bool:
     """Handle one queue message without exposing source text in errors."""
     try:
         tenant_uuid, job_uuid = UUID(tenant_id), UUID(job_id)
@@ -54,4 +54,8 @@ def process_document(tenant_id: str, job_id: str) -> bool:
     try:
         return asyncio.run(run_worker_job(tenant_uuid, job_uuid))
     except Exception:  # noqa: BLE001 - Queue errors must not include document content.
-        raise RuntimeError("Document processing failed.") from None
+        raise self.retry(
+            exc=RuntimeError("Document processing failed."),
+            countdown=2 ** min(self.request.retries, 5),
+            max_retries=5,
+        ) from None

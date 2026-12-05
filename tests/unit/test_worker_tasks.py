@@ -77,3 +77,32 @@ def test_worker_closes_database_when_search_setup_fails(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="failed"):
         asyncio.run(run_worker_job(uuid4(), uuid4()))
     db.dispose.assert_awaited_once()
+
+
+def test_queue_task_retries_sanitized_failure(monkeypatch):
+    from celery.exceptions import Retry
+
+    run = AsyncMock(side_effect=RuntimeError("private document contents"))
+    retry = Mock(side_effect=Retry())
+    monkeypatch.setattr("app.workers.tasks.run_worker_job", run)
+    task = process_document._get_current_object()
+    monkeypatch.setattr(task, "retry", retry)
+    task.push_request(retries=2, called_directly=False)
+    try:
+        with pytest.raises(Retry):
+            process_document.run(str(uuid4()), str(uuid4()))
+    finally:
+        task.pop_request()
+    assert retry.call_count == 1
+    assert retry.call_args.kwargs["countdown"] == 4
+    assert retry.call_args.kwargs["max_retries"] == 5
+    assert "private" not in str(retry.call_args.kwargs["exc"])
+
+
+def test_queue_task_does_not_retry_invalid_ids(monkeypatch):
+    retry = Mock()
+    task = process_document._get_current_object()
+    monkeypatch.setattr(task, "retry", retry)
+    with pytest.raises(ValueError, match="identifier"):
+        process_document.run("bad", str(uuid4()))
+    retry.assert_not_called()
