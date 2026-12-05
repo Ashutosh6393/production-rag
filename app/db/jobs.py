@@ -1,9 +1,10 @@
+from datetime import timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import DocumentVersion, DocumentVersionStatus, IngestionJob, OutboxEvent
+from app.db.models import DocumentVersion, DocumentVersionStatus, IngestionJob, IngestionJobStatus, OutboxEvent
 
 
 async def enqueue_document(
@@ -39,3 +40,34 @@ async def enqueue_document(
     await session.flush()
     return job
 
+
+
+async def claim_job(
+    session: AsyncSession, *, job_id: UUID, owner: str, lease: timedelta
+) -> IngestionJob | None:
+    """Claim available work once, inside the caller's transaction."""
+    if not session.in_transaction():
+        raise ValueError("Open a transaction before claiming a job.")
+    if not isinstance(owner, str) or not owner.strip() or len(owner) > 255:
+        raise ValueError("owner must be a nonblank string of at most 255 characters.")
+    if not isinstance(lease, timedelta) or lease <= timedelta(0):
+        raise ValueError("lease must be a positive duration.")
+
+    return await session.scalar(
+        update(IngestionJob)
+        .where(
+            IngestionJob.id == job_id,
+            IngestionJob.status == IngestionJobStatus.PENDING,
+            IngestionJob.available_at <= func.now(),
+            IngestionJob.attempt_count < IngestionJob.max_attempts,
+        )
+        .values(
+            status=IngestionJobStatus.RUNNING,
+            attempt_count=IngestionJob.attempt_count + 1,
+            started_at=func.now(),
+            heartbeat_at=func.now(),
+            lease_owner=owner,
+            lease_expires_at=func.now() + lease,
+        )
+        .returning(IngestionJob)
+    )
