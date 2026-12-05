@@ -62,3 +62,5 @@ Set `BACKGROUND_PROCESSING_ENABLED=true` in `.env` and restart the API. Uploadin
 This path is experimental. It uses files on the local machine. Interrupted jobs are marked failed by the watching sender. Failed document processing and index cleanup are not retried automatically. The watching sender sends a pending job again if it remains unclaimed for five minutes. This can produce repeated queue messages while a queue is slow; only one worker can claim the job.
 
 The live background test uses the configured OpenAI key and makes paid API calls. Set `TEST_LIVE_OPENAI=1`, `TEST_DATABASE_URL`, and `TEST_REDIS_URL` only for disposable test services, then run `uv run pytest tests/integration/test_live_background.py`. It creates and removes a unique Redis queue and Qdrant collection.
+
+The private S3 storage check needs a disposable private bucket and `TEST_S3_ENDPOINT`, `TEST_S3_BUCKET`, `TEST_S3_ACCESS_KEY`, and `TEST_S3_SECRET_KEY`. Run `uv run pytest tests/integration/test_s3_storage.py`. The test creates and deletes only its own random object.
