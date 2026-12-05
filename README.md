@@ -43,7 +43,7 @@ The message-delivery test also needs `TEST_REDIS_URL` for a disposable Redis ser
 
 ## Send waiting job messages
 
-Set `CELERY_BROKER_URL` in `.env` to your Redis address. If you change `REDIS_HOST_PORT`, use the same port in this URL. Run `uv run python -m app.workers.dispatch` to send the currently waiting messages. This command stops when none remain. Add `--watch` to keep checking for new messages. It uses the `prod_rag_ingestion` queue. With background uploads enabled, the worker can consume this queue. Automatic recovery and retries are not ready.
+Set `CELERY_BROKER_URL` in `.env` to your Redis address. If you change `REDIS_HOST_PORT`, use the same port in this URL. Run `uv run python -m app.workers.dispatch` to send the currently waiting messages. This command stops when none remain. Add `--watch` to keep checking for new messages. It uses the `prod_rag_ingestion` queue. With background uploads enabled, the worker can consume this queue. Watch mode also settles expired jobs. It marks interrupted work failed rather than retrying it.
 
 ## Start the local worker
 
@@ -53,12 +53,12 @@ With PostgreSQL, Qdrant, Redis, and the required OpenAI settings available, run:
 uv run celery -A app.workers.tasks:celery_app worker -P solo -Q prod_rag_ingestion
 ```
 
-The worker and API must use the same private upload directory. The worker is an early local implementation; automatic recovery and retries are not yet wired up.
+The worker and API must use the same private upload directory. The worker is an early local implementation. The watching sender marks expired jobs failed; it does not retry them.
 
 ## Try background uploads
 
 Set `BACKGROUND_PROCESSING_ENABLED=true` in `.env` and restart the API. Uploading a PDF returns HTTP 202 with a job ID and status `QUEUED`. Start the local worker and run `uv run python -m app.workers.dispatch --watch` to send waiting jobs as they arrive. Check `GET /jobs/{job_id}` with the same `X-API-Key` to see the job status. Search the document after the status is `SUCCEEDED`.
 
-This path is experimental. It uses files on the local machine. Automatic retries and recovery are not available yet.
+This path is experimental. It uses files on the local machine. Interrupted jobs are marked failed by the watching sender. Automatic retries and index cleanup are not available yet.
 
 The live background test uses the configured OpenAI key and makes paid API calls. Set `TEST_LIVE_OPENAI=1`, `TEST_DATABASE_URL`, and `TEST_REDIS_URL` only for disposable test services, then run `uv run pytest tests/integration/test_live_background.py`. It creates and removes a unique Redis queue and Qdrant collection.

@@ -309,3 +309,60 @@ def test_expired_worker_is_settled_without_retry(database_url):
             await engine.dispose()
 
     asyncio.run(check())
+
+
+def test_watching_sender_settles_expired_job(database_url):
+    from datetime import timedelta
+    from unittest.mock import Mock
+
+    from sqlalchemy import update
+
+    from app.db.jobs import claim_job
+    from app.db.models import IngestionJobStatus
+    from app.workers.dispatch import watch_pending
+
+    async def check():
+        engine = create_async_engine(database_url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        stop = asyncio.Event()
+        watcher = None
+        try:
+            tenant_id, document_id = await create_document(factory)
+            async with factory.begin() as session:
+                version = await DocumentLifecycleService().allocate_version(
+                    session, tenant_id=tenant_id, document_id=document_id
+                )
+                version.original_filename = "example.pdf"
+                version.media_type = "application/pdf"
+                version.source_object_key = f"{uuid4().hex}.pdf"
+                version.content_sha256 = "a" * 64
+                version.size_bytes = 1
+                version.status = DocumentVersionStatus.QUEUED
+                await session.flush()
+                job = await enqueue_document(session, tenant_id=tenant_id, document_id=document_id, version_id=version.id)
+                job_id = job.id
+            async with factory.begin() as session:
+                assert await claim_job(session, job_id=job_id, owner="old", lease=timedelta(minutes=1))
+                await session.execute(update(IngestionJob).where(IngestionJob.id == job_id).values(
+                    lease_expires_at=func.clock_timestamp() - timedelta(seconds=1)
+                ))
+
+            watcher = asyncio.create_task(watch_pending(factory, Mock(), stop=stop, interval=0.05))
+
+            async def wait_for_failure():
+                while True:
+                    async with factory() as session:
+                        job = await session.get(IngestionJob, job_id)
+                        if job.status is IngestionJobStatus.FAILED:
+                            return job
+                    await asyncio.sleep(0.05)
+
+            job = await asyncio.wait_for(wait_for_failure(), timeout=60)
+            assert job.last_error_code == "WORKER_LOST"
+        finally:
+            stop.set()
+            if watcher is not None:
+                await watcher
+            await engine.dispose()
+
+    asyncio.run(check())

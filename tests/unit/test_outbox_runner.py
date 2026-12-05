@@ -13,6 +13,7 @@ class Factory:
         self.active = False
         self.opened = 0
         self.closed = 0
+        self.scalar = AsyncMock(return_value=None)
 
     @asynccontextmanager
     async def begin(self):
@@ -137,6 +138,7 @@ def test_watch_does_not_hide_unexpected_errors(monkeypatch):
 
 def test_watch_runner_closes_resources_on_cancellation(monkeypatch):
     db = Mock()
+    db.session_factory = Factory()
     db.dispose = AsyncMock()
     broker = Mock()
     monkeypatch.setattr("app.workers.dispatch.dispatch_pending", AsyncMock(return_value=0))
@@ -151,3 +153,59 @@ def test_watch_runner_closes_resources_on_cancellation(monkeypatch):
     asyncio.run(scenario())
     db.dispose.assert_awaited_once()
     broker.close.assert_called_once()
+
+
+def test_settlement_processes_expired_jobs_in_separate_transactions(monkeypatch):
+    from uuid import uuid4
+
+    from app.workers.dispatch import settle_pending
+
+    job_id = uuid4()
+    factory = Factory()
+    factory.scalar = AsyncMock(side_effect=[job_id, None])
+    settle = AsyncMock(return_value=Mock())
+    monkeypatch.setattr("app.workers.dispatch.settle_expired_job", settle)
+    assert asyncio.run(settle_pending(factory)) == 1
+    assert factory.opened == factory.closed == 2
+    assert settle.await_args.kwargs["job_id"] == job_id
+    sql = str(factory.scalar.await_args_list[0].args[0]).lower()
+    assert "lease_expires_at" in sql and "for update" in sql
+
+
+def test_settlement_is_bounded_per_pass(monkeypatch):
+    from uuid import uuid4
+
+    from app.workers.dispatch import settle_pending
+
+    factory = Factory()
+    factory.scalar = AsyncMock(side_effect=[uuid4(), uuid4()])
+    monkeypatch.setattr("app.workers.dispatch.settle_expired_job", AsyncMock(return_value=Mock()))
+    assert asyncio.run(settle_pending(factory, limit=2)) == 2
+    assert factory.opened == factory.closed == 2
+
+
+def test_message_sending_can_be_bounded(monkeypatch):
+    factory = Factory()
+    dispatch = AsyncMock(side_effect=[True, True, True])
+    monkeypatch.setattr("app.workers.dispatch.dispatch_one", dispatch)
+    assert asyncio.run(dispatch_pending(factory, Mock(), limit=2)) == 2
+    assert dispatch.await_count == 2
+
+
+def test_watch_settles_expired_work_before_sending(monkeypatch):
+    from app.workers.dispatch import watch_pending
+
+    async def scenario():
+        stop = asyncio.Event()
+        settle = AsyncMock(return_value=1)
+
+        async def send(*args, **kwargs):
+            assert settle.await_count == 1
+            stop.set()
+            return 0
+
+        monkeypatch.setattr("app.workers.dispatch.settle_pending", settle)
+        monkeypatch.setattr("app.workers.dispatch.dispatch_pending", send)
+        await asyncio.wait_for(watch_pending(Factory(), Mock(), stop=stop, interval=0.01), timeout=5)
+
+    asyncio.run(scenario())
