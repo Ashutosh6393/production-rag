@@ -143,10 +143,11 @@ def test_claim_expiry_starts_when_job_is_claimed(database_url):
     asyncio.run(check())
 
 
-def test_worker_processes_a_job_once(database_url, tmp_path):
+def test_worker_processes_a_job_once(database_url, tmp_path, monkeypatch):
     from sqlalchemy import update
 
     from app.db.models import IngestionJobStatus
+    from app.workers import processing
     from app.workers.processing import process_job
 
     async def check():
@@ -168,11 +169,24 @@ def test_worker_processes_a_job_once(database_url, tmp_path):
                 job = await enqueue_document(session, tenant_id=tenant_id, document_id=document_id, version_id=version.id)
                 job_id, version_id = job.id, version.id
 
+            renewed = asyncio.Event()
+            original_renew = processing.renew_job_claim
+
+            async def track_renewal(*args, **kwargs):
+                result = await original_renew(*args, **kwargs)
+                if result is not None:
+                    renewed.set()
+                return result
+
+            monkeypatch.setattr(processing, "renew_job_claim", track_renewal)
+            monkeypatch.setattr(processing, "_RENEW_INTERVAL_SECONDS", 0.01)
+
             class Processor:
                 calls = 0
 
                 async def process_version(self, **kwargs):
                     self.calls += 1
+                    await asyncio.wait_for(renewed.wait(), timeout=30)
                     assert kwargs["tenant_id"] == tenant_id
                     async with factory.begin() as session:
                         await session.execute(update(DocumentVersion).where(DocumentVersion.id == version_id).values(

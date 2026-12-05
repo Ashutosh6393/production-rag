@@ -103,3 +103,88 @@ def test_expired_claim_does_not_mark_success(monkeypatch, tmp_path):
     complete.return_value = None
     with pytest.raises(RuntimeError, match="claim"):
         asyncio.run(process_job(db, Mock(process_version=AsyncMock()), tmp_path, tenant_id=job.tenant_id, job_id=job.id))
+
+
+def test_long_processing_renews_claim(monkeypatch, tmp_path):
+    job, version = make_row()
+    db, processor, claim, complete, _ = setup(monkeypatch, (job, version))
+    renewed = asyncio.Event()
+
+    async def renew(*args, **kwargs):
+        renewed.set()
+        return job
+
+    async def process(**kwargs):
+        await asyncio.wait_for(renewed.wait(), timeout=5)
+
+    renew_mock = AsyncMock(side_effect=renew)
+    processor.process_version.side_effect = process
+    monkeypatch.setattr("app.workers.processing.renew_job_claim", renew_mock)
+    monkeypatch.setattr("app.workers.processing._RENEW_INTERVAL_SECONDS", 0.01)
+    assert asyncio.run(process_job(db, processor, tmp_path, tenant_id=job.tenant_id, job_id=job.id))
+    assert renew_mock.await_count >= 1
+    assert renew_mock.await_args.kwargs["owner"] == claim.await_args.kwargs["owner"]
+    complete.assert_awaited_once()
+
+
+@pytest.mark.parametrize("failure", [None, RuntimeError("database unavailable")])
+def test_renewal_failure_prevents_success(monkeypatch, tmp_path, failure):
+    job, version = make_row()
+    db, processor, _, complete, _ = setup(monkeypatch, (job, version))
+    attempted = asyncio.Event()
+
+    async def renew(*args, **kwargs):
+        attempted.set()
+        if failure is not None:
+            raise failure
+
+    async def process(**kwargs):
+        await asyncio.wait_for(attempted.wait(), timeout=5)
+
+    processor.process_version.side_effect = process
+    monkeypatch.setattr("app.workers.processing.renew_job_claim", AsyncMock(side_effect=renew))
+    monkeypatch.setattr("app.workers.processing._RENEW_INTERVAL_SECONDS", 0.01)
+    with pytest.raises(RuntimeError, match="claim"):
+        asyncio.run(process_job(db, processor, tmp_path, tenant_id=job.tenant_id, job_id=job.id))
+    complete.assert_not_awaited()
+
+
+def test_processing_error_stops_renewal(monkeypatch, tmp_path):
+    job, version = make_row()
+    db, processor, _, complete, fail = setup(monkeypatch, (job, version))
+    processor.process_version.side_effect = RuntimeError("processing failed")
+    renew = AsyncMock(return_value=job)
+    monkeypatch.setattr("app.workers.processing.renew_job_claim", renew)
+    with pytest.raises(RuntimeError, match="processing failed"):
+        asyncio.run(process_job(db, processor, tmp_path, tenant_id=job.tenant_id, job_id=job.id))
+    fail.assert_awaited_once()
+    complete.assert_not_awaited()
+    renew.assert_not_awaited()
+
+
+def test_cancellation_stops_renewal(monkeypatch, tmp_path):
+    job, version = make_row()
+    db, processor, _, complete, _ = setup(monkeypatch, (job, version))
+    renew = AsyncMock(return_value=job)
+    monkeypatch.setattr("app.workers.processing.renew_job_claim", renew)
+    monkeypatch.setattr("app.workers.processing._RENEW_INTERVAL_SECONDS", 0.01)
+
+    async def scenario():
+        started = asyncio.Event()
+
+        async def process(**kwargs):
+            started.set()
+            await asyncio.Event().wait()
+
+        processor.process_version.side_effect = process
+        task = asyncio.create_task(process_job(db, processor, tmp_path, tenant_id=job.tenant_id, job_id=job.id))
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        count = renew.await_count
+        await asyncio.sleep(0.04)
+        assert renew.await_count == count
+
+    asyncio.run(scenario())
+    complete.assert_not_awaited()

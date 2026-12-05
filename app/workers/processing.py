@@ -1,3 +1,4 @@
+import asyncio
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -5,10 +6,30 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.db.jobs import claim_job, complete_job, fail_job
+from app.db.jobs import claim_job, complete_job, fail_job, renew_job_claim
 from app.db.models import DocumentVersion, IngestionJob
 from app.db.session import Database
 from app.ingestion.processing import DocumentProcessingService
+
+_LEASE = timedelta(hours=1)
+_RENEW_INTERVAL_SECONDS = 20 * 60
+
+
+async def _renew_until_stopped(database: Database, job_id: UUID, owner: str, stop: asyncio.Event) -> bool:
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=_RENEW_INTERVAL_SECONDS)
+            return True
+        except TimeoutError:
+            pass
+        try:
+            async with database.session_factory.begin() as session:
+                renewed = await renew_job_claim(session, job_id=job_id, owner=owner, lease=_LEASE)
+                if renewed is None:
+                    return False
+        except Exception:  # noqa: BLE001 - A failed renewal must prevent reporting success.
+            return False
+    return True
 
 
 async def process_job(
@@ -37,12 +58,13 @@ async def process_job(
         source = (root / version.source_object_key).resolve()
         if source.parent != root:
             raise ValueError("Invalid source path.")
-        # shortcut: claims expire after one hour, add renewal before enabling long-running workers.
-        claimed = await claim_job(session, job_id=job_id, owner=owner, lease=timedelta(hours=1))
+        claimed = await claim_job(session, job_id=job_id, owner=owner, lease=_LEASE)
         if claimed is None:
             return False
         document_id, version_id, source_name = job.document_id, version.id, version.original_filename
 
+    stop = asyncio.Event()
+    renewal = asyncio.create_task(_renew_until_stopped(database, job_id, owner, stop))
     try:
         await processor.process_version(
             tenant_id=tenant_id,
@@ -60,6 +82,12 @@ async def process_job(
         except (SQLAlchemyError, ValueError):
             error.add_note("The job failure could not be recorded.")
         raise
+    finally:
+        stop.set()
+        renewal_succeeded = await renewal
+
+    if not renewal_succeeded:
+        raise RuntimeError("The job claim could not be renewed.")
 
     async with database.session_factory.begin() as session:
         completed = await complete_job(session, job_id=job_id, owner=owner)
