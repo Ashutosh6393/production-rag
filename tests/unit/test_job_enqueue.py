@@ -15,7 +15,7 @@ class Session:
         self.added = []
         self.flush = AsyncMock()
         self.commit = AsyncMock()
-        self.scalar = AsyncMock(return_value=version)
+        self.scalar = AsyncMock(side_effect=[version, None])
 
     def in_transaction(self):
         return self.active
@@ -65,5 +65,17 @@ def test_enqueue_propagates_database_failure():
     session.flush.side_effect = RuntimeError("database failure")
     with pytest.raises(RuntimeError, match="database failure"):
         asyncio.run(enqueue_document(session, tenant_id=uuid4(), document_id=uuid4(), version_id=uuid4()))
+    session.commit.assert_not_awaited()
+
+
+
+def test_enqueue_reuses_existing_job_without_creating_another_message():
+    tenant_id, document_id, version_id = uuid4(), uuid4(), uuid4()
+    session = Session(DocumentVersion(status=DocumentVersionStatus.QUEUED))
+    existing = IngestionJob(id=uuid4(), tenant_id=tenant_id, document_id=document_id, document_version_id=version_id)
+    session.scalar.side_effect = [session.version, existing]
+    result = asyncio.run(enqueue_document(session, tenant_id=tenant_id, document_id=document_id, version_id=version_id))
+    assert result is existing
+    assert not session.added
     session.commit.assert_not_awaited()
 

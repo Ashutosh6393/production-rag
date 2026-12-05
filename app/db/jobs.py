@@ -23,8 +23,19 @@ async def enqueue_document(
     if version is None or version.status is not DocumentVersionStatus.QUEUED:
         raise ValueError("A queued document version belonging to the tenant is required.")
 
+    existing = await session.scalar(
+        select(IngestionJob).where(
+            IngestionJob.tenant_id == tenant_id,
+            IngestionJob.document_id == document_id,
+            IngestionJob.document_version_id == version_id,
+        )
+    )
+    if existing is not None:
+        return existing
+
     job = IngestionJob(id=uuid4(), tenant_id=tenant_id, document_id=document_id, document_version_id=version_id)
     session.add(job)
     session.add(OutboxEvent(tenant_id=tenant_id, event_type="document.ingestion.requested", payload={"job_id": str(job.id)}))
     await session.flush()
     return job
+
