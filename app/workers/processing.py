@@ -72,6 +72,8 @@ async def process_job(
             version_id=version_id,
             source_path=source,
             source_name=source_name,
+            claim_job_id=job_id,
+            claim_owner=owner,
         )
     except Exception as error:
         try:

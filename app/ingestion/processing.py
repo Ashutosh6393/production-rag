@@ -3,14 +3,42 @@ from collections.abc import Callable
 from pathlib import Path
 from uuid import UUID
 
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.lifecycle import DocumentLifecycleError, DocumentLifecycleService
 from app.db.models.chunk import Chunk
-from app.db.models.enums import DocumentVersionStatus
+from app.db.models.enums import DocumentVersionStatus, IngestionJobStatus
+from app.db.models.ingestion_job import IngestionJob
 from app.db.session import Database
 from app.indexing.service import IndexingService
 from app.ingestion.service import IngestionService
+
+
+class JobClaimLostError(RuntimeError):
+    """Raised when a worker no longer owns a live job claim."""
+
+
+async def _check_claim(
+    session: AsyncSession, *, tenant_id: UUID, document_id: UUID, version_id: UUID,
+    job_id: UUID | None, owner: str | None,
+) -> None:
+    if job_id is None:
+        return
+    job = await session.scalar(
+        select(IngestionJob.id).where(
+            IngestionJob.id == job_id,
+            IngestionJob.tenant_id == tenant_id,
+            IngestionJob.document_id == document_id,
+            IngestionJob.document_version_id == version_id,
+            IngestionJob.status == IngestionJobStatus.RUNNING,
+            IngestionJob.lease_owner == owner,
+            IngestionJob.lease_expires_at > func.clock_timestamp(),
+        ).with_for_update()
+    )
+    if job is None:
+        raise JobClaimLostError("The job claim is no longer valid.")
 
 
 class DocumentProcessingService:
@@ -39,11 +67,22 @@ class DocumentProcessingService:
         version_id: UUID,
         source_path: Path,
         source_name: str | None = None,
+        claim_job_id: UUID | None = None,
+        claim_owner: str | None = None,
     ) -> None:
         """Extract, store, index, verify, and publish one uploaded PDF version."""
+        if (claim_job_id is None) != (claim_owner is None):
+            raise ValueError("Both claim job ID and owner are required.")
+        if claim_job_id is not None and (
+            not isinstance(claim_job_id, UUID) or not isinstance(claim_owner, str) or not claim_owner.strip()
+        ):
+            raise ValueError("Invalid job claim.")
         lifecycle = self._lifecycle_service
+        claim = {"tenant_id": tenant_id, "document_id": document_id, "version_id": version_id,
+                 "job_id": claim_job_id, "owner": claim_owner}
         try:
             async with self._database.session_factory.begin() as session:
+                await _check_claim(session, **claim)
                 await lifecycle.transition_version(
                     session,
                     tenant_id=tenant_id,
@@ -59,6 +98,7 @@ class DocumentProcessingService:
             )
 
             async with self._database.session_factory.begin() as session:
+                await _check_claim(session, **claim)
                 for item in ingestion.embedded_document.chunks:
                     chunk = item.chunk
                     session.add(
@@ -91,6 +131,7 @@ class DocumentProcessingService:
             )
 
             async with self._database.session_factory.begin() as session:
+                await _check_claim(session, **claim)
                 await lifecycle.transition_version(
                     session,
                     tenant_id=tenant_id,
@@ -103,15 +144,18 @@ class DocumentProcessingService:
                     document_id=document_id,
                     version_id=version_id,
                 )
+        except JobClaimLostError:
+            raise
         except Exception as error:
             try:
                 async with self._database.session_factory.begin() as session:
+                    await _check_claim(session, **claim)
                     await lifecycle.transition_version(
                         session,
                         tenant_id=tenant_id,
                         version_id=version_id,
                         target_status=DocumentVersionStatus.FAILED,
                     )
-            except (DocumentLifecycleError, SQLAlchemyError):
+            except (DocumentLifecycleError, SQLAlchemyError, JobClaimLostError):
                 error.add_note("The version could not be marked FAILED after processing stopped.")
             raise

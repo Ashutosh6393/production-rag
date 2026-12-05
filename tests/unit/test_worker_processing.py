@@ -82,6 +82,7 @@ def test_processes_claimed_job_and_records_success(monkeypatch, tmp_path):
     processor.process_version.assert_awaited_once_with(
         tenant_id=job.tenant_id, document_id=job.document_id, version_id=version.id,
         source_path=Path(tmp_path).resolve() / version.source_object_key, source_name="report.pdf",
+        claim_job_id=job.id, claim_owner=claim.await_args.kwargs["owner"],
     )
     assert claim.await_args.kwargs["owner"] == complete.await_args.kwargs["owner"]
     assert claim.await_args.kwargs["owner"]
@@ -188,3 +189,11 @@ def test_cancellation_stops_renewal(monkeypatch, tmp_path):
 
     asyncio.run(scenario())
     complete.assert_not_awaited()
+
+
+def test_worker_passes_claim_to_processor(monkeypatch, tmp_path):
+    job, version = make_row()
+    db, processor, claim, _, _ = setup(monkeypatch, (job, version))
+    assert asyncio.run(process_job(db, processor, tmp_path, tenant_id=job.tenant_id, job_id=job.id))
+    assert processor.process_version.await_args.kwargs["claim_job_id"] == job.id
+    assert processor.process_version.await_args.kwargs["claim_owner"] == claim.await_args.kwargs["owner"]

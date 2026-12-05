@@ -210,3 +210,49 @@ def test_worker_processes_a_job_once(database_url, tmp_path, monkeypatch):
             await engine.dispose()
 
     asyncio.run(check())
+
+
+def test_claim_check_rejects_wrong_owner_and_expired_claim(database_url):
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    from app.db.jobs import claim_job
+    from app.ingestion.processing import JobClaimLostError, _check_claim
+
+    async def check():
+        engine = create_async_engine(database_url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            tenant_id, document_id = await create_document(factory)
+            async with factory.begin() as session:
+                version = await DocumentLifecycleService().allocate_version(
+                    session, tenant_id=tenant_id, document_id=document_id
+                )
+                version.original_filename = "example.pdf"
+                version.media_type = "application/pdf"
+                version.source_object_key = f"{uuid4().hex}.pdf"
+                version.content_sha256 = "a" * 64
+                version.size_bytes = 1
+                version.status = DocumentVersionStatus.QUEUED
+                await session.flush()
+                job = await enqueue_document(session, tenant_id=tenant_id, document_id=document_id, version_id=version.id)
+                job_id, version_id = job.id, version.id
+            async with factory.begin() as session:
+                assert await claim_job(session, job_id=job_id, owner="worker", lease=timedelta(minutes=1))
+            async with factory.begin() as session:
+                await _check_claim(session, tenant_id=tenant_id, document_id=document_id, version_id=version_id,
+                                   job_id=job_id, owner="worker")
+                with pytest.raises(JobClaimLostError):
+                    await _check_claim(session, tenant_id=tenant_id, document_id=document_id, version_id=version_id,
+                                       job_id=job_id, owner="wrong")
+                await session.execute(update(IngestionJob).where(IngestionJob.id == job_id).values(
+                    lease_expires_at=func.clock_timestamp() - timedelta(seconds=1)
+                ))
+                with pytest.raises(JobClaimLostError):
+                    await _check_claim(session, tenant_id=tenant_id, document_id=document_id, version_id=version_id,
+                                       job_id=job_id, owner="worker")
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())

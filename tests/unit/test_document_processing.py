@@ -212,3 +212,59 @@ def test_chunk_database_failure_marks_version_failed_without_publishing() -> Non
     assert lifecycle.transitions == [DocumentVersionStatus.PROCESSING, DocumentVersionStatus.FAILED]
     assert lifecycle.published == []
     indexer.index.assert_not_called()
+
+
+def test_claim_is_checked_before_publishing(monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from app.ingestion.processing import JobClaimLostError
+
+    service, session, lifecycle, _indexer, _factory = _service(
+        ingestion=FakeIngestionService(result=_ingestion_result()),
+    )
+    session.scalar = AsyncMock(side_effect=[object(), object(), None, None])
+    with pytest.raises(JobClaimLostError):
+        asyncio.run(service.process_version(
+            tenant_id=TENANT_ID, document_id=DOCUMENT_ID, version_id=VERSION_ID,
+            source_path=Path("private/1.pdf"), claim_job_id=uuid4(), claim_owner="worker",
+        ))
+    assert lifecycle.published == []
+    assert DocumentVersionStatus.READY not in lifecycle.transitions
+    assert DocumentVersionStatus.FAILED not in lifecycle.transitions
+
+
+def test_partial_claim_is_rejected() -> None:
+    service, _, lifecycle, _, _ = _service(ingestion=FakeIngestionService(result=_ingestion_result()))
+    with pytest.raises(ValueError, match="claim"):
+        asyncio.run(service.process_version(
+            tenant_id=TENANT_ID, document_id=DOCUMENT_ID, version_id=VERSION_ID,
+            source_path=Path("private/1.pdf"), claim_job_id=uuid4(),
+        ))
+    assert lifecycle.transitions == []
+
+
+def test_live_claim_allows_publication() -> None:
+    from unittest.mock import AsyncMock
+
+    service, session, lifecycle, _, _ = _service(ingestion=FakeIngestionService(result=_ingestion_result()))
+    session.scalar = AsyncMock(return_value=object())
+    asyncio.run(service.process_version(
+        tenant_id=TENANT_ID, document_id=DOCUMENT_ID, version_id=VERSION_ID,
+        source_path=Path("private/1.pdf"), claim_job_id=uuid4(), claim_owner="worker",
+    ))
+    assert len(lifecycle.published) == 1
+    assert session.scalar.await_count == 3
+
+
+def test_lost_claim_does_not_mark_failed_after_processing_error() -> None:
+    from unittest.mock import AsyncMock
+
+    service, session, lifecycle, _, _ = _service(ingestion=FakeIngestionService(error=RuntimeError("provider failed")))
+    session.scalar = AsyncMock(side_effect=[object(), None])
+    with pytest.raises(RuntimeError, match="provider failed"):
+        asyncio.run(service.process_version(
+            tenant_id=TENANT_ID, document_id=DOCUMENT_ID, version_id=VERSION_ID,
+            source_path=Path("private/1.pdf"), claim_job_id=uuid4(), claim_owner="worker",
+        ))
+    assert lifecycle.transitions == [DocumentVersionStatus.PROCESSING]
+    assert lifecycle.published == []
