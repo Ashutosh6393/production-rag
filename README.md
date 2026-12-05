@@ -40,3 +40,7 @@ uv run pytest tests/integration/test_database_transactions.py
 Without `TEST_DATABASE_URL`, these tests are skipped. Unit tests do not require a running PostgreSQL database.
 
 The message-delivery test also needs `TEST_REDIS_URL` for a disposable Redis service. It creates and deletes its own queue. Run it with `uv run pytest tests/integration/test_outbox_redis.py` after setting both test URLs.
+
+## Send waiting job messages
+
+Set `CELERY_BROKER_URL` in `.env` to your Redis address. If you change `REDIS_HOST_PORT`, use the same port in this URL. Run `uv run python -m app.workers.dispatch` to send the currently waiting messages. This command stops when none remain. It uses the `prod_rag_ingestion` queue. A worker is not implemented yet, so queued messages will not be processed. Uploads still run synchronously and do not create these messages.

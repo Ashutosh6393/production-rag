@@ -24,6 +24,7 @@ class Settings(BaseSettings):
 
     # Keep credentials masked when Settings is logged or inspected.
     database_url: SecretStr | None = None
+    celery_broker_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
     database_pool_size: int = Field(default=5, ge=1, le=100)
     database_max_overflow: int = Field(default=10, ge=0, le=100)
     database_pool_timeout_seconds: float = Field(default=30, gt=0, le=300)
