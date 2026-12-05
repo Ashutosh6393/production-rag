@@ -138,3 +138,37 @@ async def complete_job(session: AsyncSession, *, job_id: UUID, owner: str) -> In
         )
         .returning(IngestionJob)
     )
+
+async def fail_job(session: AsyncSession, *, job_id: UUID, owner: str, error_code: str) -> IngestionJob | None:
+    """Record a failed version for the worker holding its live claim."""
+    if not session.in_transaction():
+        raise ValueError("Open a transaction before failing a job.")
+    if not isinstance(owner, str) or not owner.strip() or len(owner) > 255:
+        raise ValueError("owner must be a nonblank string of at most 255 characters.")
+    if not isinstance(error_code, str) or not error_code.strip() or len(error_code) > 100:
+        raise ValueError("error_code must be a nonblank string of at most 100 characters.")
+
+    failed_version = select(DocumentVersion.id).where(
+        DocumentVersion.id == IngestionJob.document_version_id,
+        DocumentVersion.document_id == IngestionJob.document_id,
+        DocumentVersion.tenant_id == IngestionJob.tenant_id,
+        DocumentVersion.status == DocumentVersionStatus.FAILED,
+    ).exists()
+    return await session.scalar(
+        update(IngestionJob)
+        .where(
+            IngestionJob.id == job_id,
+            IngestionJob.status == IngestionJobStatus.RUNNING,
+            IngestionJob.lease_owner == owner,
+            IngestionJob.lease_expires_at > func.clock_timestamp(),
+            failed_version,
+        )
+        .values(
+            status=IngestionJobStatus.FAILED,
+            completed_at=func.clock_timestamp(),
+            lease_owner=None,
+            lease_expires_at=None,
+            last_error_code=error_code,
+        )
+        .returning(IngestionJob)
+    )
