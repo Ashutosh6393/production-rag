@@ -4,7 +4,14 @@ from uuid import UUID, uuid4
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import DocumentVersion, DocumentVersionStatus, IngestionJob, IngestionJobStatus, OutboxEvent
+from app.db.models import (
+    Document,
+    DocumentVersion,
+    DocumentVersionStatus,
+    IngestionJob,
+    IngestionJobStatus,
+    OutboxEvent,
+)
 
 
 async def enqueue_document(
@@ -92,5 +99,42 @@ async def renew_job_claim(
             IngestionJob.lease_expires_at > func.clock_timestamp(),
         )
         .values(heartbeat_at=func.clock_timestamp(), lease_expires_at=func.clock_timestamp() + lease)
+        .returning(IngestionJob)
+    )
+
+
+async def complete_job(session: AsyncSession, *, job_id: UUID, owner: str) -> IngestionJob | None:
+    """Complete an owned job only after its document version is published."""
+    if not session.in_transaction():
+        raise ValueError("Open a transaction before completing a job.")
+    if not isinstance(owner, str) or not owner.strip() or len(owner) > 255:
+        raise ValueError("owner must be a nonblank string of at most 255 characters.")
+
+    published = (
+        select(Document.id)
+        .join(DocumentVersion, Document.published_version_id == DocumentVersion.id)
+        .where(
+            Document.id == IngestionJob.document_id,
+            Document.tenant_id == IngestionJob.tenant_id,
+            DocumentVersion.id == IngestionJob.document_version_id,
+            DocumentVersion.status == DocumentVersionStatus.READY,
+        )
+        .exists()
+    )
+    return await session.scalar(
+        update(IngestionJob)
+        .where(
+            IngestionJob.id == job_id,
+            IngestionJob.status == IngestionJobStatus.RUNNING,
+            IngestionJob.lease_owner == owner,
+            IngestionJob.lease_expires_at > func.clock_timestamp(),
+            published,
+        )
+        .values(
+            status=IngestionJobStatus.SUCCEEDED,
+            completed_at=func.clock_timestamp(),
+            lease_owner=None,
+            lease_expires_at=None,
+        )
         .returning(IngestionJob)
     )
