@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.routes.documents import require_local_api_key
 from app.api.routes.documents import router as documents_router
+from app.api.routes.jobs import router as jobs_router
 from app.api.routes.search import router as search_router
 from app.config import get_settings
 from app.db.session import Database
@@ -60,6 +61,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="prod-rag", lifespan=lifespan)
 app.include_router(documents_router)
+app.include_router(jobs_router)
 app.include_router(search_router)
 
 

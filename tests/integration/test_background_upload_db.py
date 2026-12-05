@@ -1,7 +1,7 @@
 import asyncio
 import os
 from unittest.mock import Mock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pymupdf
 import pytest
@@ -35,6 +35,13 @@ def test_background_upload_saves_job_and_message_together(monkeypatch, tmp_path)
         response = client.post("/documents", content=body, headers={
             "Content-Type": "application/pdf", "X-Filename": "report.pdf", "X-API-Key": "test-local-api-key",
         })
+        assert response.status_code == 202
+        job_id = response.json()["job_id"]
+        status = client.get(f"/jobs/{job_id}", headers={"X-API-Key": "test-local-api-key"})
+        assert status.status_code == 200 and status.json()["status"] == "PENDING"
+        settings.local_principal_id = uuid4()
+        denied = client.get(f"/jobs/{job_id}", headers={"X-API-Key": "test-local-api-key"})
+        assert denied.status_code == 404
     assert response.status_code == 202
     data = response.json()
     assert data["status"] == "QUEUED"
