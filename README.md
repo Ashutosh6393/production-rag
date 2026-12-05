@@ -60,3 +60,5 @@ The worker and API must use the same private upload directory. The worker is an 
 Set `BACKGROUND_PROCESSING_ENABLED=true` in `.env` and restart the API. Uploading a PDF returns HTTP 202 with a job ID and status `QUEUED`. Start the local worker and run `uv run python -m app.workers.dispatch --watch` to send waiting jobs as they arrive. Check `GET /jobs/{job_id}` with the same `X-API-Key` to see the job status. Search the document after the status is `SUCCEEDED`.
 
 This path is experimental. It uses files on the local machine. Automatic retries and recovery are not available yet.
+
+The live background test uses the configured OpenAI key and makes paid API calls. Set `TEST_LIVE_OPENAI=1`, `TEST_DATABASE_URL`, and `TEST_REDIS_URL` only for disposable test services, then run `uv run pytest tests/integration/test_live_background.py`. It creates and removes a unique Redis queue and Qdrant collection.
