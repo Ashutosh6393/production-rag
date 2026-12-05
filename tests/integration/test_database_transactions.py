@@ -3,7 +3,7 @@ import os
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.jobs import enqueue_document
@@ -12,11 +12,31 @@ from app.db.models import Document, DocumentVersion, DocumentVersionStatus, Inge
 
 
 @pytest.fixture
-def database_url():
+def database_url(monkeypatch):
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
         pytest.skip("Set TEST_DATABASE_URL to a disposable migrated PostgreSQL database.")
-    return url
+    created_tenants = []
+    original = create_document
+
+    async def tracked_document(factory):
+        tenant_id, document_id = await original(factory)
+        created_tenants.append(tenant_id)
+        return tenant_id, document_id
+
+    monkeypatch.setitem(globals(), "create_document", tracked_document)
+    yield url
+
+    async def cleanup():
+        engine = create_async_engine(url)
+        try:
+            async with engine.begin() as connection:
+                await connection.execute(delete(OutboxEvent).where(OutboxEvent.tenant_id.in_(created_tenants)))
+        finally:
+            await engine.dispose()
+
+    if created_tenants:
+        asyncio.run(cleanup())
 
 
 async def create_document(factory):

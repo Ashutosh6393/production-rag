@@ -52,13 +52,14 @@ def test_background_upload_saves_job_and_message_together(monkeypatch, tmp_path)
         engine = create_async_engine(url)
         factory = async_sessionmaker(engine, expire_on_commit=False)
         try:
-            async with factory() as session:
+            async with factory.begin() as session:
                 version = await session.get(DocumentVersion, UUID(data["version_id"]))
                 job = await session.get(IngestionJob, UUID(data["job_id"]))
                 message = await session.scalar(select(OutboxEvent).where(OutboxEvent.tenant_id == version.tenant_id))
                 assert version.status is DocumentVersionStatus.QUEUED
                 assert job.document_version_id == version.id
                 assert message.payload == {"job_id": data["job_id"]}
+                await session.delete(message)
         finally:
             await engine.dispose()
 
