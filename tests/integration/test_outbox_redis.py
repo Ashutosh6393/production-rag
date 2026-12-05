@@ -57,3 +57,58 @@ def test_sends_saved_message_to_redis():
         client.delete(queue)
         client.close()
         app.close()
+
+
+def test_worker_receives_saved_message(monkeypatch):
+    import threading
+
+    from celery.contrib.testing.worker import start_worker
+
+    from app.workers import tasks
+
+    database_url = os.environ.get("TEST_DATABASE_URL")
+    redis_url = os.environ.get("TEST_REDIS_URL")
+    if not database_url or not redis_url:
+        pytest.skip("Set TEST_DATABASE_URL and TEST_REDIS_URL to disposable test services.")
+    queue = f"worker-test-{uuid4().hex}"
+    client = redis.Redis.from_url(redis_url)
+    monkeypatch.setenv("CELERY_BROKER_URL", redis_url)
+    monkeypatch.setattr(tasks.celery_app.conf, "broker_url", redis_url)
+    received = threading.Event()
+    captured = []
+
+    async def run_job(tenant_id, job_id):
+        captured.append((tenant_id, job_id))
+        received.set()
+        return True
+
+    monkeypatch.setattr(tasks, "run_worker_job", run_job)
+
+    async def send():
+        engine = create_async_engine(database_url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with factory.begin() as session:
+                tenant = Tenant(name="Integration test", slug=f"test-{uuid4().hex}")
+                session.add(tenant)
+                await session.flush()
+                job_id = uuid4()
+                session.add(OutboxEvent(tenant_id=tenant.id, event_type="document.ingestion.requested",
+                                        payload={"job_id": str(job_id)}))
+                await session.flush()
+                tenant_id = tenant.id
+            async with factory.begin() as session:
+                assert await dispatch_one(session, partial(tasks.celery_app.send_task, queue=queue))
+            return tenant_id, job_id
+        finally:
+            await engine.dispose()
+
+    try:
+        with start_worker(tasks.celery_app, pool="solo", queues=[queue], perform_ping_check=False, shutdown_timeout=30):
+            expected = asyncio.run(send())
+            assert received.wait(60)
+            assert captured == [expected]
+    finally:
+        client.delete(queue)
+        client.close()
+        tasks.celery_app.close()

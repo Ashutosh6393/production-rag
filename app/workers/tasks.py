@@ -1,0 +1,57 @@
+import asyncio
+from uuid import UUID
+
+from celery import Celery
+
+from app.config import get_settings
+from app.db.session import Database
+from app.indexing.service import IndexingService
+from app.ingestion.factory import create_ingestion_service
+from app.ingestion.processing import DocumentProcessingService
+from app.vector_store.qdrant.client import QdrantClientManager
+from app.vector_store.qdrant.collection import QdrantCollectionManager
+from app.vector_store.qdrant.store import QdrantVectorStore
+from app.workers.processing import process_job
+
+celery_app = Celery("prod_rag", broker=get_settings().celery_broker_url.get_secret_value())
+celery_app.conf.update(task_default_queue="prod_rag_ingestion", task_acks_late=True, worker_prefetch_multiplier=1)
+
+
+async def run_worker_job(tenant_id: UUID, job_id: UUID) -> bool:
+    """Run one job and close its database and search connections."""
+    settings = get_settings()
+    database = Database(settings)
+    qdrant = None
+    try:
+        qdrant = QdrantClientManager(settings)
+        collection = QdrantCollectionManager(qdrant, settings)
+        vector_store = QdrantVectorStore(qdrant, collection, settings)
+        processor = DocumentProcessingService(
+            database=database,
+            ingestion_factory=lambda: create_ingestion_service(
+                api_key=settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
+            ),
+            indexing_service=IndexingService(vector_store),
+        )
+        return await process_job(
+            database, processor, settings.local_upload_directory, tenant_id=tenant_id, job_id=job_id
+        )
+    finally:
+        try:
+            await database.dispose()
+        finally:
+            if qdrant is not None:
+                qdrant.close()
+
+
+@celery_app.task(name="app.workers.process_document")
+def process_document(tenant_id: str, job_id: str) -> bool:
+    """Handle one queue message without exposing source text in errors."""
+    try:
+        tenant_uuid, job_uuid = UUID(tenant_id), UUID(job_id)
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("Invalid job identifier.") from None
+    try:
+        return asyncio.run(run_worker_job(tenant_uuid, job_uuid))
+    except Exception:  # noqa: BLE001 - Queue errors must not include document content.
+        raise RuntimeError("Document processing failed.") from None

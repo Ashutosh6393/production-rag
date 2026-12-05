@@ -43,4 +43,14 @@ The message-delivery test also needs `TEST_REDIS_URL` for a disposable Redis ser
 
 ## Send waiting job messages
 
-Set `CELERY_BROKER_URL` in `.env` to your Redis address. If you change `REDIS_HOST_PORT`, use the same port in this URL. Run `uv run python -m app.workers.dispatch` to send the currently waiting messages. This command stops when none remain. It uses the `prod_rag_ingestion` queue. A worker is not implemented yet, so queued messages will not be processed. Uploads still run synchronously and do not create these messages.
+Set `CELERY_BROKER_URL` in `.env` to your Redis address. If you change `REDIS_HOST_PORT`, use the same port in this URL. Run `uv run python -m app.workers.dispatch` to send the currently waiting messages. This command stops when none remain. It uses the `prod_rag_ingestion` queue. Uploads still run synchronously and do not create these messages. The worker can consume this queue, but automatic recovery and retries are not ready.
+
+## Start the local worker
+
+With PostgreSQL, Qdrant, Redis, and the required OpenAI settings available, run:
+
+```powershell
+uv run celery -A app.workers.tasks:celery_app worker -P solo -Q prod_rag_ingestion
+```
+
+The worker and API must use the same private upload directory. The current upload route does not create background jobs. The worker is an early local implementation; automatic recovery and retries are not yet wired up.
