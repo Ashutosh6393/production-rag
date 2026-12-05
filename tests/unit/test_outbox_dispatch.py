@@ -76,3 +76,38 @@ def test_sender_rejects_invalid_messages(kind, payload):
         asyncio.run(dispatch_one(Session(message), send))
     send.assert_not_called()
     assert message.published_at is None
+
+
+def test_requeue_requires_transaction():
+    from app.workers.outbox import requeue_stale_message
+
+    session = Session(active=False)
+    with pytest.raises(ValueError, match="transaction"):
+        asyncio.run(requeue_stale_message(session))
+    session.scalar.assert_not_awaited()
+
+
+def test_requeue_ignores_no_matching_message():
+    from app.workers.outbox import requeue_stale_message
+
+    session = Session()
+    assert not asyncio.run(requeue_stale_message(session))
+    sql = str(session.scalar.await_args.args[0].compile(dialect=postgresql.dialect())).lower()
+    assert "ingestion_jobs.tenant_id" in sql and "ingestion_jobs.status" in sql
+    assert "outbox_events.published_at" in sql and "ingestion_jobs.available_at" in sql
+    assert "skip locked" in sql and "for update of" in sql
+    session.flush.assert_not_awaited()
+
+
+def test_requeue_resets_a_matching_stale_message_without_committing():
+    from datetime import UTC, datetime
+
+    from app.workers.outbox import requeue_stale_message
+
+    message = event()
+    message.published_at = datetime.now(UTC)
+    session = Session(message)
+    assert asyncio.run(requeue_stale_message(session))
+    assert message.published_at is None
+    session.flush.assert_awaited_once()
+    session.commit.assert_not_awaited()

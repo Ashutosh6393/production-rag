@@ -1,13 +1,13 @@
 import asyncio
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import OutboxEvent
+from app.db.models import IngestionJob, IngestionJobStatus, OutboxEvent
 
 
 async def dispatch_one(session: AsyncSession, send_task: Callable[..., Any]) -> bool:
@@ -37,6 +37,31 @@ async def dispatch_one(session: AsyncSession, send_task: Callable[..., Any]) -> 
         args=[str(message.tenant_id), job_id],
         task_id=str(message.id),
     )
-    message.published_at = datetime.now(UTC)
+    message.published_at = func.clock_timestamp()
+    await session.flush()
+    return True
+
+
+async def requeue_stale_message(session: AsyncSession) -> bool:
+    """Make an old, still-pending job message eligible for sending again."""
+    if not session.in_transaction():
+        raise ValueError("Open a transaction before requeueing a saved message.")
+    message = await session.scalar(
+        select(OutboxEvent)
+        .join(IngestionJob, (OutboxEvent.tenant_id == IngestionJob.tenant_id) &
+              (OutboxEvent.payload["job_id"].as_string() == cast(IngestionJob.id, String)))
+        .where(
+            OutboxEvent.event_type == "document.ingestion.requested",
+            OutboxEvent.published_at <= func.clock_timestamp() - timedelta(minutes=5),
+            IngestionJob.status == IngestionJobStatus.PENDING,
+            IngestionJob.available_at <= func.clock_timestamp(),
+        )
+        .order_by(OutboxEvent.published_at, OutboxEvent.id)
+        .limit(1)
+        .with_for_update(of=(OutboxEvent, IngestionJob), skip_locked=True)
+    )
+    if message is None:
+        return False
+    message.published_at = None
     await session.flush()
     return True

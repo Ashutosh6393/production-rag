@@ -16,7 +16,7 @@ from app.config import get_settings
 from app.db.jobs import settle_expired_job
 from app.db.models import IngestionJob, IngestionJobStatus
 from app.db.session import Database
-from app.workers.outbox import dispatch_one
+from app.workers.outbox import dispatch_one, requeue_stale_message
 
 logger = logging.getLogger(__name__)
 
@@ -53,11 +53,24 @@ async def settle_pending(session_factory: Any, limit: int = 100) -> int:
     return count
 
 
+async def requeue_pending(session_factory: Any, limit: int = 100) -> int:
+    """Make a bounded set of stale pending messages eligible to send again."""
+    count = 0
+    while count < limit:
+        async with session_factory.begin() as session:
+            requeued = await requeue_stale_message(session)
+        if not requeued:
+            return count
+        count += 1
+    return count
+
+
 async def watch_pending(session_factory: Any, send_task: Any, *, stop: asyncio.Event, interval: float = 2) -> None:
     """Keep sending work and retry temporary connection failures."""
     while not stop.is_set():
         try:
             await settle_pending(session_factory)
+            await requeue_pending(session_factory)
             await dispatch_pending(session_factory, send_task, 100)
         except (BrokerOperationalError, RedisConnectionError, RedisTimeoutError, DatabaseOperationalError,
                 InterfaceError, OSError) as error:

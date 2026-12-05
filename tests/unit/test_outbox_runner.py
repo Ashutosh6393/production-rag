@@ -15,6 +15,9 @@ class Factory:
         self.closed = 0
         self.scalar = AsyncMock(return_value=None)
 
+    def in_transaction(self):
+        return self.active
+
     @asynccontextmanager
     async def begin(self):
         assert not self.active
@@ -205,6 +208,36 @@ def test_watch_settles_expired_work_before_sending(monkeypatch):
             return 0
 
         monkeypatch.setattr("app.workers.dispatch.settle_pending", settle)
+        monkeypatch.setattr("app.workers.dispatch.dispatch_pending", send)
+        await asyncio.wait_for(watch_pending(Factory(), Mock(), stop=stop, interval=0.01), timeout=5)
+
+    asyncio.run(scenario())
+
+
+def test_requeue_runs_in_bounded_separate_transactions(monkeypatch):
+    from app.workers.dispatch import requeue_pending
+
+    factory = Factory()
+    requeue = AsyncMock(side_effect=[True, True, True])
+    monkeypatch.setattr("app.workers.dispatch.requeue_stale_message", requeue)
+    assert asyncio.run(requeue_pending(factory, limit=2)) == 2
+    assert requeue.await_count == 2
+    assert factory.opened == factory.closed == 2
+
+
+def test_watcher_requeues_before_sending(monkeypatch):
+    from app.workers.dispatch import watch_pending
+
+    async def scenario():
+        stop = asyncio.Event()
+        requeue = AsyncMock(return_value=1)
+        monkeypatch.setattr("app.workers.dispatch.requeue_pending", requeue)
+
+        async def send(*args, **kwargs):
+            assert requeue.await_count == 1
+            stop.set()
+            return 0
+
         monkeypatch.setattr("app.workers.dispatch.dispatch_pending", send)
         await asyncio.wait_for(watch_pending(Factory(), Mock(), stop=stop, interval=0.01), timeout=5)
 

@@ -366,3 +366,72 @@ def test_watching_sender_settles_expired_job(database_url):
             await engine.dispose()
 
     asyncio.run(check())
+
+
+def test_requeue_only_resends_stale_unclaimed_tenant_jobs(database_url):
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    from app.db.jobs import claim_job
+    from app.workers.outbox import requeue_stale_message
+
+    async def check():
+        engine = create_async_engine(database_url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            tenant_id, document_id = await create_document(factory)
+            other_tenant, _ = await create_document(factory)
+            ids = {}
+            async with factory.begin() as session:
+                for name in ("stale", "recent", "future", "running"):
+                    version = await DocumentLifecycleService().allocate_version(
+                        session, tenant_id=tenant_id, document_id=document_id
+                    )
+                    version.original_filename = "example.pdf"
+                    version.media_type = "application/pdf"
+                    version.source_object_key = f"{uuid4().hex}.pdf"
+                    version.content_sha256 = "a" * 64
+                    version.size_bytes = 1
+                    version.status = DocumentVersionStatus.QUEUED
+                    await session.flush()
+                    job = await enqueue_document(session, tenant_id=tenant_id, document_id=document_id, version_id=version.id)
+                    message = await session.scalar(select(OutboxEvent).where(
+                        OutboxEvent.tenant_id == tenant_id, OutboxEvent.payload["job_id"].as_string() == str(job.id)
+                    ))
+                    ids[name] = (job.id, message.id)
+                    await session.execute(update(OutboxEvent).where(OutboxEvent.id == message.id).values(
+                        published_at=func.clock_timestamp() - timedelta(minutes=10 if name != "recent" else 1)
+                    ))
+                await session.execute(update(IngestionJob).where(IngestionJob.id == ids["future"][0]).values(
+                    available_at=func.clock_timestamp() + timedelta(hours=1)
+                ))
+                assert await claim_job(session, job_id=ids["running"][0], owner="worker", lease=timedelta(hours=1))
+                cross = OutboxEvent(tenant_id=other_tenant, event_type="document.ingestion.requested",
+                                    payload={"job_id": str(ids["stale"][0])},
+                                    published_at=func.clock_timestamp() - timedelta(minutes=20))
+                session.add(cross)
+                await session.flush()
+                cross_id = cross.id
+
+            # A worker holding the job lock must not block or race the sender.
+            async with factory.begin() as locked:
+                await locked.scalar(select(IngestionJob).where(IngestionJob.id == ids["stale"][0]).with_for_update())
+                async with factory.begin() as sender:
+                    assert not await requeue_stale_message(sender)
+            async with factory.begin() as session:
+                assert await requeue_stale_message(session)
+            async with factory.begin() as session:
+                assert not await requeue_stale_message(session)
+                stale = await session.get(OutboxEvent, ids["stale"][1])
+                assert stale.published_at is None
+                for name in ("recent", "future", "running"):
+                    other = await session.get(OutboxEvent, ids[name][1])
+                    assert other.published_at is not None
+                assert (await session.get(OutboxEvent, cross_id)).published_at is not None
+                # Leave no unsent message for other tests using this disposable database.
+                stale.published_at = func.clock_timestamp()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
