@@ -35,7 +35,23 @@ services:
       timeout: 3s
       retries: 10
 
+  s3:
+    profiles: ["s3"]
+    image: chrislusf/seaweedfs:4.56
+    command: ["server", "-dir=/data", "-filer", "-s3", "-s3.config=/etc/seaweedfs/s3.json"]
+    ports:
+      - "127.0.0.1:${S3_HOST_PORT:-8333}:8333"
+    volumes:
+      - s3_data:/data
+      - type: bind
+        source: ./.local/s3.json
+        target: /etc/seaweedfs/s3.json
+        read_only: true
+        bind:
+          create_host_path: false
+
 volumes:
   postgres_data:
   qdrant_data:
   redis_data:
+  s3_data:

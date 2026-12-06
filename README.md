@@ -69,4 +69,27 @@ The private S3 storage check needs a disposable private bucket and `TEST_S3_ENDP
 
 Local files remain the default. To use S3, create a private bucket and set `S3_BUCKET` in `.env`. Set `S3_REGION` and, for an S3-compatible service, `S3_ENDPOINT_URL`. Set both `S3_ACCESS_KEY` and `S3_SECRET_KEY`, or leave both unset to use the standard AWS credential chain. Keep the bucket private and grant the app only the access it needs.
 
+For local development, an optional SeaweedFS service is available. Create `.local/s3.json` with a unique access key and secret key. Keep this file private; it is ignored by Git. For example, create it once with Python:
+
+```python
+import json, secrets
+from pathlib import Path
+
+path = Path('.local/s3.json')
+path.parent.mkdir(exist_ok=True)
+access, secret = secrets.token_hex(16), secrets.token_hex(32)
+with path.open('x') as file:
+    json.dump({'identities': [{'name': 'local', 'credentials': [{'accessKey': access, 'secretKey': secret}], 'actions': ['Admin', 'Read', 'Write', 'List', 'Tagging']}]}, file)
+print('S3_ACCESS_KEY=' + access)
+print('S3_SECRET_KEY=' + secret)
+```
+
+Copy the printed keys into `.env`. Set `S3_BUCKET=private-documents`, `S3_ENDPOINT_URL=http://127.0.0.1:8333`, and `S3_REGION=us-east-1`. Start the service with `docker compose --profile s3 up -d s3`. Once it is ready, create the bucket once:
+
+```sh
+uv run python -c "import boto3; from app.config import get_settings; s = get_settings(); boto3.client('s3', endpoint_url=str(s.s3_endpoint_url), region_name=s.s3_region, aws_access_key_id=s.s3_access_key.get_secret_value(), aws_secret_access_key=s.s3_secret_key.get_secret_value()).create_bucket(Bucket=s.s3_bucket)"
+```
+
+The service listens only on this computer. Its data stays in a Docker volume across restarts. Removing that volume deletes the stored files. This setup is for local development, not public use.
+
 The API and worker must use the same bucket and settings. Existing local documents remain local. S3 files are downloaded to a temporary directory for processing and removed afterward. If the app stops suddenly, a temporary copy can remain. A failed database save can also leave an unused S3 object; automatic cleanup is not implemented yet.

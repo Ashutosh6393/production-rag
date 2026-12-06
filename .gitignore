@@ -11,6 +11,7 @@ wheels/
 
 # Local env
 .env
+.local/
 
 sample.pdf
 app.zip
