@@ -92,4 +92,4 @@ uv run python -c "import boto3; from app.config import get_settings; s = get_set
 
 The service listens only on this computer. Docker checks whether its status address responds. This does not check bucket access or file writes. Its data stays in a Docker volume across restarts. Removing that volume deletes the stored files. This setup is for local development, not public use.
 
-The API and worker must use the same bucket and settings. Existing local documents remain local. S3 files are downloaded to a temporary directory for processing and removed afterward. If the app stops suddenly, a temporary copy can remain. A failed database save can also leave an unused S3 object; automatic cleanup is not implemented yet.
+The API and worker must use the same bucket and settings. Existing local documents remain local. S3 files are downloaded to a temporary directory for processing and removed afterward. If the app stops suddenly, a temporary copy can remain. A failed database save can also leave an unused local file or S3 object; automatic cleanup is not implemented yet.

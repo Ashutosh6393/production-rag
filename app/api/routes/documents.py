@@ -96,6 +96,7 @@ async def upload_document(
     database = request.app.state.database
     lifecycle = DocumentLifecycleService()
     job = None
+    transaction_body_complete = False
     try:
         async with database.session_factory.begin() as session:
             tenant = await session.scalar(select(Tenant).where(Tenant.slug == "local"))
@@ -136,8 +137,10 @@ async def upload_document(
                 job = await enqueue_document(
                     session, tenant_id=tenant.id, document_id=document.id, version_id=version.id
                 )
+            transaction_body_complete = True
     except BaseException:
-        if source_path is not None:
+        # A failed commit reply does not prove the database rolled back.
+        if source_path is not None and not transaction_body_complete:
             source_path.unlink(missing_ok=True)
         raise
 

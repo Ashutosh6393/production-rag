@@ -320,6 +320,27 @@ def test_upload_rejects_pdf_over_page_limit(monkeypatch, tmp_path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
+def test_uncertain_commit_keeps_the_saved_pdf(monkeypatch, tmp_path) -> None:
+    @asynccontextmanager
+    async def lose_commit_reply(factory):
+        yield factory.session
+        raise SQLAlchemyError("commit reply lost")
+
+    monkeypatch.setattr(FakeSessionFactory, "begin", lose_commit_reply)
+    client = _client(monkeypatch, tmp_path, raise_server_exceptions=False)
+    body = _pdf_bytes()
+    with client:
+        response = client.post(
+            "/documents",
+            content=body,
+            headers={"Content-Type": "application/pdf", "X-Filename": "report.pdf", "X-API-Key": "test-local-api-key"},
+        )
+    assert response.status_code == 500
+    files = list(tmp_path.glob("*.pdf"))
+    assert len(files) == 1
+    assert files[0].read_bytes() == body
+
+
 def test_database_failure_removes_the_saved_pdf(monkeypatch, tmp_path) -> None:
     client = _client(
         monkeypatch,
