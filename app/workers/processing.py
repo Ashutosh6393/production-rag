@@ -7,9 +7,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.jobs import claim_job, complete_job, fail_job, renew_job_claim
-from app.db.models import DocumentVersion, IngestionJob
+from app.db.lifecycle import DocumentLifecycleError, DocumentLifecycleService
+from app.db.models import DocumentVersion, DocumentVersionStatus, IngestionJob
 from app.db.session import Database
-from app.ingestion.processing import DocumentProcessingService
+from app.ingestion.processing import DocumentProcessingService, JobClaimLostError, _check_claim
+from app.storage.s3 import S3Storage
 
 _LEASE = timedelta(hours=1)
 _RENEW_INTERVAL_SECONDS = 20 * 60
@@ -39,6 +41,7 @@ async def process_job(
     *,
     tenant_id: UUID,
     job_id: UUID,
+    s3_storage: S3Storage | None = None,
 ) -> bool:
     """Process one tenant-owned job if it can be claimed."""
     owner = uuid4().hex
@@ -52,12 +55,19 @@ async def process_job(
         if row is None:
             return False
         job, version = row
-        root = upload_directory.resolve()
         if not isinstance(version.source_object_key, str) or not version.source_object_key:
             raise ValueError("Invalid source path.")
-        source = (root / version.source_object_key).resolve()
-        if source.parent != root:
-            raise ValueError("Invalid source path.")
+        s3_key = None
+        source = None
+        if version.source_object_key.startswith("s3://"):
+            if s3_storage is None:
+                raise ValueError("S3 storage is required for this source.")
+            s3_key = s3_storage.key_from_reference(version.source_object_key)
+        else:
+            root = upload_directory.resolve()
+            source = (root / version.source_object_key).resolve()
+            if source.parent != root:
+                raise ValueError("Invalid source path.")
         claimed = await claim_job(session, job_id=job_id, owner=owner, lease=_LEASE)
         if claimed is None:
             return False
@@ -65,23 +75,41 @@ async def process_job(
 
     stop = asyncio.Event()
     renewal = asyncio.create_task(_renew_until_stopped(database, job_id, owner, stop))
-    try:
+    started = False
+
+    async def process(path: Path) -> None:
+        nonlocal started
+        started = True
         await processor.process_version(
             tenant_id=tenant_id,
             document_id=document_id,
             version_id=version_id,
-            source_path=source,
+            source_path=path,
             source_name=source_name,
             claim_job_id=job_id,
             claim_owner=owner,
         )
+
+    try:
+        if s3_key is not None and s3_storage is not None:
+            await s3_storage.process_materialized(s3_key, process)
+        elif source is not None:
+            await process(source)
+        else:
+            raise ValueError("Invalid source path.")
     except Exception as error:
         try:
             async with database.session_factory.begin() as session:
+                if not started:
+                    await _check_claim(session, tenant_id=tenant_id, document_id=document_id, version_id=version_id,
+                                       job_id=job_id, owner=owner)
+                    await DocumentLifecycleService().transition_version(
+                        session, tenant_id=tenant_id, version_id=version_id, target_status=DocumentVersionStatus.FAILED
+                    )
                 recorded = await fail_job(session, job_id=job_id, owner=owner, error_code="PROCESSING_FAILED")
                 if recorded is None:
                     error.add_note("The job failure could not be recorded.")
-        except (SQLAlchemyError, ValueError):
+        except (SQLAlchemyError, ValueError, DocumentLifecycleError, JobClaimLostError):
             error.add_note("The job failure could not be recorded.")
         raise
     finally:

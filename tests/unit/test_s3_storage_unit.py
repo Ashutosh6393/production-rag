@@ -135,3 +135,182 @@ def test_blank_s3_bucket_is_rejected_before_creating_a_client(monkeypatch):
     with pytest.raises(ValueError, match="bucket"):
         create_s3_storage(Settings(_env_file=None, s3_bucket="   "))
     make_client.assert_not_called()
+
+
+def test_source_reference_is_scoped_to_the_configured_bucket():
+    storage = S3Storage(Mock(), "private-documents")
+    reference = storage.reference(KEY)
+    assert reference == f"s3://private-documents/{KEY}"
+    assert storage.key_from_reference(reference) == KEY
+
+
+@pytest.mark.parametrize("reference", [
+    "s3://other/" + KEY,
+    "s3://private-documents/../secret.pdf",
+    "s3://private-documents/" + KEY + "?x=1",
+    "https://private-documents/" + KEY,
+])
+def test_source_reference_rejects_wrong_bucket_or_invalid_key(reference):
+    storage = S3Storage(Mock(), "private-documents")
+    with pytest.raises(ValueError):
+        storage.key_from_reference(reference)
+
+
+def test_async_processing_keeps_file_until_work_stops_after_cancellation():
+    import asyncio
+
+    client = Mock()
+    client.download_fileobj.side_effect = lambda bucket, key, file: file.write(b"private")
+    storage = S3Storage(client, "private-documents")
+
+    async def scenario():
+        started = asyncio.Event()
+        finish = asyncio.Event()
+        paths = []
+
+        async def process(path):
+            paths.append(path)
+            started.set()
+            await finish.wait()
+            assert path.read_bytes() == b"private"
+
+        task = asyncio.create_task(storage.process_materialized(KEY, process))
+        await asyncio.wait_for(started.wait(), timeout=5)
+        task.cancel()
+        await asyncio.sleep(0.02)
+        assert paths[0].exists()
+        assert not task.done()
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not paths[0].exists()
+        assert not paths[0].parent.exists()
+
+    asyncio.run(scenario())
+
+
+def test_async_processing_cleans_file_after_processor_error():
+    import asyncio
+
+    client = Mock()
+    client.download_fileobj.side_effect = lambda bucket, key, file: file.write(b"private")
+    storage = S3Storage(client, "private-documents")
+    paths = []
+
+    async def process(path):
+        paths.append(path)
+        raise RuntimeError("processor failed")
+
+    with pytest.raises(RuntimeError, match="processor failed"):
+        asyncio.run(storage.process_materialized(KEY, process))
+    assert not paths[0].exists()
+    assert not paths[0].parent.exists()
+
+
+def test_cancellation_during_download_waits_and_removes_the_copy():
+    import asyncio
+    import threading
+
+    client = Mock()
+    started = threading.Event()
+    finish = threading.Event()
+    paths = []
+
+    def download(bucket, key, file):
+        paths.append(Path(file.name))
+        file.write(b"partial")
+        started.set()
+        assert finish.wait(5)
+
+    client.download_fileobj.side_effect = download
+    storage = S3Storage(client, "private-documents")
+
+    async def scenario():
+        process = Mock()
+        task = asyncio.create_task(storage.process_materialized(KEY, process))
+        assert await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0.02)
+        assert paths[0].exists()
+        assert not task.done()
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not paths[0].exists()
+        assert not paths[0].parent.exists()
+        process.assert_not_called()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("bucket", ["ab", "BadBucket", "bad/bucket", "bad?bucket", "bad@bucket"])
+def test_storage_rejects_invalid_bucket_names(bucket):
+    with pytest.raises(ValueError, match="bucket"):
+        S3Storage(Mock(), bucket)
+
+
+def test_repeated_cancellation_waits_for_processor_before_cleanup():
+    import asyncio
+
+    client = Mock()
+    client.download_fileobj.side_effect = lambda bucket, key, file: file.write(b"private")
+    storage = S3Storage(client, "private-documents")
+
+    async def scenario():
+        started, finish = asyncio.Event(), asyncio.Event()
+        paths = []
+
+        async def process(path):
+            paths.append(path)
+            started.set()
+            await finish.wait()
+            assert path.read_bytes() == b"private"
+
+        task = asyncio.create_task(storage.process_materialized(KEY, process))
+        await asyncio.wait_for(started.wait(), timeout=5)
+        task.cancel()
+        await asyncio.sleep(0.02)
+        task.cancel()
+        await asyncio.sleep(0.02)
+        assert paths[0].exists()
+        assert not task.done()
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not paths[0].exists()
+
+    asyncio.run(scenario())
+
+
+def test_repeated_cancellation_waits_for_download_before_cleanup():
+    import asyncio
+    import threading
+
+    client = Mock()
+    started, finish = threading.Event(), threading.Event()
+    paths = []
+
+    def download(bucket, key, file):
+        paths.append(Path(file.name))
+        file.write(b"partial")
+        started.set()
+        assert finish.wait(5)
+
+    client.download_fileobj.side_effect = download
+    storage = S3Storage(client, "private-documents")
+
+    async def scenario():
+        task = asyncio.create_task(storage.process_materialized(KEY, Mock()))
+        assert await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0.02)
+        task.cancel()
+        await asyncio.sleep(0.02)
+        assert paths[0].exists()
+        assert not task.done()
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not paths[0].exists()
+
+    asyncio.run(scenario())

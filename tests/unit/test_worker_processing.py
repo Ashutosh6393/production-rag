@@ -197,3 +197,60 @@ def test_worker_passes_claim_to_processor(monkeypatch, tmp_path):
     assert asyncio.run(process_job(db, processor, tmp_path, tenant_id=job.tenant_id, job_id=job.id))
     assert processor.process_version.await_args.kwargs["claim_job_id"] == job.id
     assert processor.process_version.await_args.kwargs["claim_owner"] == claim.await_args.kwargs["owner"]
+
+
+def test_s3_job_uses_temporary_copy(monkeypatch, tmp_path):
+    job, version = make_row()
+    key = version.source_object_key
+    version.source_object_key = f"s3://private-documents/{key}"
+    db, processor, _, complete, _ = setup(monkeypatch, (job, version))
+    storage = Mock()
+    storage.key_from_reference.return_value = key
+    temporary = tmp_path / "temporary.pdf"
+
+    async def materialize(actual_key, process):
+        assert actual_key == key
+        return await process(temporary)
+
+    storage.process_materialized = AsyncMock(side_effect=materialize)
+    assert asyncio.run(process_job(db, processor, tmp_path, tenant_id=job.tenant_id, job_id=job.id, s3_storage=storage))
+    assert processor.process_version.await_args.kwargs["source_path"] == temporary
+    complete.assert_awaited_once()
+
+
+def test_s3_job_requires_matching_storage(monkeypatch, tmp_path):
+    job, version = make_row()
+    version.source_object_key = f"s3://private-documents/{version.source_object_key}"
+    db, processor, claim, _, _ = setup(monkeypatch, (job, version))
+    with pytest.raises(ValueError, match="storage"):
+        asyncio.run(process_job(db, processor, tmp_path, tenant_id=job.tenant_id, job_id=job.id))
+    claim.assert_not_awaited()
+    processor.process_version.assert_not_awaited()
+
+
+def test_s3_download_failure_marks_job_failed(monkeypatch, tmp_path):
+    job, version = make_row()
+    version.source_object_key = f"s3://private-documents/{version.source_object_key}"
+    db, processor, _, complete, fail = setup(monkeypatch, (job, version))
+    storage = Mock()
+    storage.key_from_reference.return_value = "a" * 32 + ".pdf"
+    storage.process_materialized = AsyncMock(side_effect=RuntimeError("private storage details"))
+    guard = AsyncMock()
+    transition = AsyncMock()
+    monkeypatch.setattr("app.workers.processing._check_claim", guard, raising=False)
+    monkeypatch.setattr("app.workers.processing.DocumentLifecycleService.transition_version", transition, raising=False)
+    with pytest.raises(RuntimeError, match="private storage details"):
+        asyncio.run(process_job(db, processor, tmp_path, tenant_id=job.tenant_id, job_id=job.id, s3_storage=storage))
+    guard.assert_awaited_once()
+    assert transition.await_args.kwargs["target_status"].value == "FAILED"
+    assert fail.await_args.kwargs["error_code"] == "PROCESSING_FAILED"
+    complete.assert_not_awaited()
+
+
+def test_local_job_still_works_when_s3_is_configured(monkeypatch, tmp_path):
+    job, version = make_row()
+    db, processor, _, _, _ = setup(monkeypatch, (job, version))
+    storage = Mock()
+    assert asyncio.run(process_job(db, processor, tmp_path, tenant_id=job.tenant_id, job_id=job.id, s3_storage=storage))
+    storage.process_materialized.assert_not_called()
+    assert processor.process_version.await_args.kwargs["source_path"] == tmp_path.resolve() / version.source_object_key

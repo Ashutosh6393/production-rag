@@ -1,21 +1,34 @@
+import asyncio
 import re
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
+from urllib.parse import urlsplit
 
 import boto3
 
 from app.config import Settings
 
 
+async def _finish_after_cancellation(task: asyncio.Task) -> bool:
+    """Wait for in-flight work despite repeated cancellation requests."""
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            continue
+        except Exception:  # noqa: BLE001 - The caller is already cancelling.
+            break
+    return not task.cancelled() and task.exception() is None
+
+
 class S3Storage:
     """Store generated PDF objects in an existing private bucket."""
 
     def __init__(self, client: Any, bucket: str) -> None:
-        if not isinstance(bucket, str) or not bucket.strip():
-            raise ValueError("A nonblank bucket is required.")
+        self._validate_bucket(bucket)
         self._client = client
         self._bucket = bucket
 
@@ -23,9 +36,55 @@ class S3Storage:
         self._client.close()
 
     @staticmethod
+    def _validate_bucket(bucket: str) -> None:
+        if not isinstance(bucket, str) or re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket) is None:
+            raise ValueError("Invalid bucket name.")
+
+    @staticmethod
     def _validate_key(key: str) -> None:
         if not isinstance(key, str) or re.fullmatch(r"[0-9a-f]{32}\.pdf", key) is None:
             raise ValueError("Invalid object key.")
+
+    def reference(self, key: str) -> str:
+        self._validate_key(key)
+        return f"s3://{self._bucket}/{key}"
+
+    def key_from_reference(self, reference: str) -> str:
+        if not isinstance(reference, str):
+            raise TypeError("Storage reference must be a string.")
+        parsed = urlsplit(reference)
+        if parsed.scheme != "s3" or parsed.netloc != self._bucket or parsed.query or parsed.fragment:
+            raise ValueError("Invalid storage reference.")
+        key = parsed.path.removeprefix("/")
+        self._validate_key(key)
+        return key
+
+    async def process_materialized(self, key: str, process: Callable[[Path], Awaitable[Any]]) -> Any:
+        """Keep the temporary copy until a cancelled download or processor has stopped."""
+        manager = self.materialize(key)
+        entered = False
+        download = asyncio.create_task(asyncio.to_thread(manager.__enter__))
+        try:
+            try:
+                path = await asyncio.shield(download)
+                entered = True
+            except asyncio.CancelledError:
+                entered = await _finish_after_cancellation(download)
+                raise
+            task = asyncio.ensure_future(process(path))
+            try:
+                return await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await _finish_after_cancellation(task)
+                raise
+        finally:
+            if entered:
+                cleanup = asyncio.create_task(asyncio.to_thread(manager.__exit__, None, None, None))
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    await _finish_after_cancellation(cleanup)
+                    raise
 
     def put(self, key: str, data: bytes) -> None:
         self._validate_key(key)
@@ -51,8 +110,7 @@ def create_s3_storage(settings: Settings) -> S3Storage | None:
     """Create optional S3 storage using explicit or standard AWS credentials."""
     if settings.s3_bucket is None or settings.s3_bucket == "":
         return None
-    if not settings.s3_bucket.strip():
-        raise ValueError("A nonblank bucket is required.")
+    S3Storage._validate_bucket(settings.s3_bucket)
     access = settings.s3_access_key.get_secret_value() if settings.s3_access_key else None
     secret = settings.s3_secret_key.get_secret_value() if settings.s3_secret_key else None
     if bool(access) != bool(secret):

@@ -57,7 +57,7 @@ def test_worker_calls_processor_and_closes_connections(monkeypatch, tmp_path):
     assert asyncio.run(run_worker_job(tenant_id, job_id)) is True
     assert process.await_args.args[0] is db
     assert process.await_args.args[2] == tmp_path
-    assert process.await_args.kwargs == {"tenant_id": tenant_id, "job_id": job_id}
+    assert process.await_args.kwargs == {"tenant_id": tenant_id, "job_id": job_id, "s3_storage": None}
     db.dispose.assert_awaited_once()
     qdrant.close.assert_called_once()
 
@@ -106,3 +106,20 @@ def test_queue_task_does_not_retry_invalid_ids(monkeypatch):
     with pytest.raises(ValueError, match="identifier"):
         process_document.run("bad", str(uuid4()))
     retry.assert_not_called()
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_worker_closes_s3_client_after_job(monkeypatch, tmp_path, fail):
+    db, qdrant, process = setup_services(monkeypatch, tmp_path)
+    storage = Mock()
+    monkeypatch.setattr("app.workers.tasks.create_s3_storage", Mock(return_value=storage))
+    if fail:
+        process.side_effect = RuntimeError("failed")
+        with pytest.raises(RuntimeError, match="failed"):
+            asyncio.run(run_worker_job(uuid4(), uuid4()))
+    else:
+        assert asyncio.run(run_worker_job(uuid4(), uuid4()))
+    assert process.await_args.kwargs["s3_storage"] is storage
+    storage.close.assert_called_once()
+    db.dispose.assert_awaited_once()
+    qdrant.close.assert_called_once()

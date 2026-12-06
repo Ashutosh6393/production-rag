@@ -8,6 +8,7 @@ from app.db.session import Database
 from app.indexing.service import IndexingService
 from app.ingestion.factory import create_ingestion_service
 from app.ingestion.processing import DocumentProcessingService
+from app.storage.s3 import create_s3_storage
 from app.vector_store.qdrant.client import QdrantClientManager
 from app.vector_store.qdrant.collection import QdrantCollectionManager
 from app.vector_store.qdrant.store import QdrantVectorStore
@@ -22,6 +23,7 @@ async def run_worker_job(tenant_id: UUID, job_id: UUID) -> bool:
     settings = get_settings()
     database = Database(settings)
     qdrant = None
+    storage = None
     try:
         qdrant = QdrantClientManager(settings)
         collection = QdrantCollectionManager(qdrant, settings)
@@ -33,15 +35,20 @@ async def run_worker_job(tenant_id: UUID, job_id: UUID) -> bool:
             ),
             indexing_service=IndexingService(vector_store),
         )
+        storage = create_s3_storage(settings)
         return await process_job(
-            database, processor, settings.local_upload_directory, tenant_id=tenant_id, job_id=job_id
+            database, processor, settings.local_upload_directory, tenant_id=tenant_id, job_id=job_id, s3_storage=storage
         )
     finally:
         try:
             await database.dispose()
         finally:
-            if qdrant is not None:
-                qdrant.close()
+            try:
+                if qdrant is not None:
+                    qdrant.close()
+            finally:
+                if storage is not None:
+                    storage.close()
 
 
 @celery_app.task(bind=True, name="app.workers.process_document")

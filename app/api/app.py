@@ -16,6 +16,7 @@ from app.db.session import Database
 from app.indexing.service import IndexingService
 from app.ingestion.factory import create_ingestion_service
 from app.ingestion.processing import DocumentProcessingService
+from app.storage.s3 import create_s3_storage
 from app.vector_store.exceptions import VectorStoreError
 from app.vector_store.qdrant.client import QdrantClientManager
 from app.vector_store.qdrant.collection import QdrantCollectionManager
@@ -28,6 +29,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     require_local_api_key(settings)
     database = Database(settings)
     qdrant = None
+    storage = None
     try:
         qdrant = QdrantClientManager(settings)
         collection = QdrantCollectionManager(qdrant, settings)
@@ -39,10 +41,15 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             ),
             indexing_service=IndexingService(vector_store),
         )
+        storage = create_s3_storage(settings)
     except Exception:
         await database.dispose()
-        if qdrant is not None:
-            qdrant.close()
+        try:
+            if qdrant is not None:
+                qdrant.close()
+        finally:
+            if storage is not None:
+                storage.close()
         raise
 
     application.state.database = database
@@ -50,13 +57,18 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.settings = settings
     application.state.document_processor = processor
     application.state.vector_store = vector_store
+    application.state.s3_storage = storage
     try:
         yield
     finally:
         try:
             await database.dispose()
         finally:
-            qdrant.close()
+            try:
+                qdrant.close()
+            finally:
+                if storage is not None:
+                    storage.close()
 
 
 app = FastAPI(title="prod-rag", lifespan=lifespan)

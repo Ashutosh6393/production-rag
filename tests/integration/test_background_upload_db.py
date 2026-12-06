@@ -64,3 +64,56 @@ def test_background_upload_saves_job_and_message_together(monkeypatch, tmp_path)
             await engine.dispose()
 
     asyncio.run(check())
+
+
+def test_s3_background_upload_saves_private_source(monkeypatch, tmp_path, caplog):
+    import boto3
+
+    url = os.environ.get("TEST_DATABASE_URL")
+    endpoint = os.environ.get("TEST_S3_ENDPOINT")
+    bucket = os.environ.get("TEST_S3_BUCKET")
+    access = os.environ.get("TEST_S3_ACCESS_KEY")
+    secret = os.environ.get("TEST_S3_SECRET_KEY")
+    if not all((url, endpoint, bucket, access, secret)):
+        pytest.skip("Set disposable PostgreSQL and S3 test settings.")
+    settings = Settings(_env_file=None, database_url=url, local_api_key=SecretStr("test-local-api-key"),
+                        local_upload_directory=tmp_path, background_processing_enabled=True,
+                        s3_bucket=bucket, s3_endpoint_url=endpoint,
+                        s3_access_key=SecretStr(access), s3_secret_key=SecretStr(secret))
+    monkeypatch.setattr(api_app, "get_settings", lambda: settings)
+    monkeypatch.setattr(api_app, "QdrantClientManager", Mock())
+    monkeypatch.setattr(api_app, "DocumentProcessingService", Mock())
+    pdf = pymupdf.open()
+    pdf.new_page().insert_text((72, 72), "Sample document")
+    body = pdf.tobytes()
+    pdf.close()
+    with TestClient(api_app.app) as client:
+        response = client.post("/documents", content=body, headers={
+            "Content-Type": "application/pdf", "X-Filename": "report.pdf", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 202, caplog.text
+    data = response.json()
+    assert list(tmp_path.iterdir()) == []
+
+    async def check():
+        engine = create_async_engine(url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with factory.begin() as session:
+                version = await session.get(DocumentVersion, UUID(data["version_id"]))
+                reference = version.source_object_key
+                assert reference.startswith(f"s3://{bucket}/")
+                message = await session.scalar(select(OutboxEvent).where(OutboxEvent.tenant_id == version.tenant_id))
+                await session.delete(message)
+                return reference.rsplit("/", 1)[1]
+        finally:
+            await engine.dispose()
+
+    key = asyncio.run(check())
+    s3 = boto3.client("s3", endpoint_url=endpoint, aws_access_key_id=access, aws_secret_access_key=secret,
+                      region_name="us-east-1")
+    try:
+        assert s3.get_object(Bucket=bucket, Key=key)["Body"].read() == body
+    finally:
+        s3.delete_object(Bucket=bucket, Key=key)
+        s3.close()

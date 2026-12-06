@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -8,10 +9,11 @@ import pymupdf
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import Settings
 from app.db.jobs import enqueue_document
-from app.db.lifecycle import DocumentLifecycleService
+from app.db.lifecycle import DocumentLifecycleError, DocumentLifecycleService
 from app.db.models.document import Document
 from app.db.models.document_acl import DocumentACL
 from app.db.models.enums import DocumentACLPrincipalType, DocumentPermission, DocumentVersionStatus
@@ -74,11 +76,22 @@ async def upload_document(
     if not title:
         raise HTTPException(status_code=422, detail="X-Filename must have a non-empty name.")
 
-    storage_directory = settings.local_upload_directory.resolve()
-    storage_directory.mkdir(parents=True, exist_ok=True)
-    source_object_key = f"{uuid4().hex}.pdf"
-    source_path = storage_directory / source_object_key
-    source_path.write_bytes(body)
+    storage = request.app.state.s3_storage
+    generated_key = f"{uuid4().hex}.pdf"
+    source_path = None
+    if storage is None:
+        storage_directory = settings.local_upload_directory.resolve()
+        storage_directory.mkdir(parents=True, exist_ok=True)
+        source_path = storage_directory / generated_key
+        source_path.write_bytes(body)
+        source_object_key = generated_key
+    else:
+        source_object_key = storage.reference(generated_key)
+        try:
+            await asyncio.to_thread(storage.put, generated_key, bytes(body))
+        except Exception as error:  # noqa: BLE001 - Storage errors may contain private details.
+            logger.warning("Upload storage failed: %s", type(error).__name__)
+            raise HTTPException(status_code=503, detail="Document storage is temporarily unavailable.") from None
 
     database = request.app.state.database
     lifecycle = DocumentLifecycleService()
@@ -124,7 +137,8 @@ async def upload_document(
                     session, tenant_id=tenant.id, document_id=document.id, version_id=version.id
                 )
     except BaseException:
-        source_path.unlink(missing_ok=True)
+        if source_path is not None:
+            source_path.unlink(missing_ok=True)
         raise
 
     if job is not None:
@@ -138,16 +152,36 @@ async def upload_document(
             },
         )
 
-    try:
+    started = False
+
+    async def process(path: Path) -> None:
+        nonlocal started
+        started = True
         await request.app.state.document_processor.process_version(
             tenant_id=tenant.id,
             document_id=document.id,
             version_id=version.id,
-            source_path=source_path,
+            source_path=path,
             source_name=filename,
         )
-    except Exception:
-        logger.exception("PDF processing failed for document version %s", version.id)
+
+    try:
+        if storage is None:
+            await process(source_path)
+        else:
+            await storage.process_materialized(generated_key, process)
+    except Exception as error:
+        if storage is not None and not started:
+            try:
+                async with database.session_factory.begin() as session:
+                    await lifecycle.transition_version(
+                        session, tenant_id=tenant.id, version_id=version.id, target_status=DocumentVersionStatus.FAILED
+                    )
+            except (DocumentLifecycleError, SQLAlchemyError):
+                logger.warning("Could not mark document version %s failed", version.id)
+            logger.warning("PDF download failed for document version %s: %s", version.id, type(error).__name__)
+        else:
+            logger.exception("PDF processing failed for document version %s", version.id)
         return JSONResponse(
             status_code=503,
             content={

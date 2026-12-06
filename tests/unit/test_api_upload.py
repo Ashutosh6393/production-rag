@@ -418,3 +418,109 @@ def test_background_upload_cleans_file_when_job_creation_fails(monkeypatch, tmp_
         )
     assert response.status_code == 500
     assert list(tmp_path.iterdir()) == []
+
+
+def test_background_upload_stores_source_in_s3(monkeypatch, tmp_path) -> None:
+    from unittest.mock import AsyncMock, Mock
+    from uuid import uuid4
+
+    from app.api.routes import documents
+
+    session = FakeSession()
+    job_id = uuid4()
+    create_job = AsyncMock(return_value=type("Job", (), {"id": job_id})())
+    monkeypatch.setattr(documents, "enqueue_document", create_job, raising=False)
+    storage = Mock()
+    storage.reference.side_effect = lambda key: f"s3://private-documents/{key}"
+    monkeypatch.setattr(api_app, "create_s3_storage", Mock(return_value=storage), raising=False)
+    client = _client(monkeypatch, tmp_path, session=session, background_processing_enabled=True, s3_bucket="private-documents")
+    body = _pdf_bytes()
+    with client:
+        response = client.post("/documents", content=body, headers={
+            "Content-Type": "application/pdf", "X-Filename": "report.pdf", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 202
+    assert session.version.source_object_key.startswith("s3://private-documents/")
+    storage.put.assert_called_once()
+    assert storage.put.call_args.args[1] == body
+    assert session.version.source_object_key.endswith(storage.put.call_args.args[0])
+    assert list(tmp_path.iterdir()) == []
+    storage.close.assert_called_once()
+
+
+def test_s3_upload_failure_returns_safe_error(monkeypatch, tmp_path) -> None:
+    from unittest.mock import Mock
+
+    storage = Mock()
+    storage.put.side_effect = RuntimeError("secret backend details")
+    monkeypatch.setattr(api_app, "create_s3_storage", Mock(return_value=storage), raising=False)
+    client = _client(monkeypatch, tmp_path, s3_bucket="private-documents", raise_server_exceptions=False)
+    with client:
+        response = client.post("/documents", content=_pdf_bytes(), headers={
+            "Content-Type": "application/pdf", "X-Filename": "report.pdf", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 503
+    assert "secret" not in response.text
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_s3_source_is_not_deleted_on_database_failure(monkeypatch, tmp_path) -> None:
+    from unittest.mock import Mock
+
+    storage = Mock()
+    storage.reference.side_effect = lambda key: f"s3://private-documents/{key}"
+    monkeypatch.setattr(api_app, "create_s3_storage", Mock(return_value=storage), raising=False)
+    client = _client(monkeypatch, tmp_path, session=FakeSession(fail=True), s3_bucket="private-documents",
+                     raise_server_exceptions=False)
+    with client:
+        response = client.post("/documents", content=_pdf_bytes(), headers={
+            "Content-Type": "application/pdf", "X-Filename": "report.pdf", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 500
+    storage.put.assert_called_once()
+    storage.delete.assert_not_called()
+
+
+def test_synchronous_s3_upload_processes_temporary_copy(monkeypatch, tmp_path) -> None:
+    from unittest.mock import AsyncMock, Mock
+
+    session = FakeSession()
+    storage = Mock()
+    storage.reference.side_effect = lambda key: f"s3://private-documents/{key}"
+    temporary = tmp_path / "temporary.pdf"
+
+    async def materialize(key, process):
+        return await process(temporary)
+
+    storage.process_materialized = AsyncMock(side_effect=materialize)
+    monkeypatch.setattr(api_app, "create_s3_storage", Mock(return_value=storage), raising=False)
+    client = _client(monkeypatch, tmp_path, session=session, s3_bucket="private-documents")
+    with client:
+        response = client.post("/documents", content=_pdf_bytes(), headers={
+            "Content-Type": "application/pdf", "X-Filename": "report.pdf", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 201
+    assert session.version.source_object_key.startswith("s3://private-documents/")
+    assert client.app.state.document_processor.calls[0]["source_path"] == temporary
+    storage.process_materialized.assert_awaited_once()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_synchronous_s3_download_failure_marks_version_failed(monkeypatch, tmp_path) -> None:
+    from unittest.mock import AsyncMock, Mock
+
+    session = FakeSession()
+    storage = Mock()
+    storage.reference.side_effect = lambda key: f"s3://private-documents/{key}"
+    storage.process_materialized = AsyncMock(side_effect=RuntimeError("private storage details"))
+    monkeypatch.setattr(api_app, "create_s3_storage", Mock(return_value=storage), raising=False)
+    client = _client(monkeypatch, tmp_path, session=session, s3_bucket="private-documents", raise_server_exceptions=False)
+    with client:
+        response = client.post("/documents", content=_pdf_bytes(), headers={
+            "Content-Type": "application/pdf", "X-Filename": "report.pdf", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 503
+    assert "private storage details" not in response.text
+    assert session.version.status is DocumentVersionStatus.FAILED
+    assert client.app.state.document_processor.calls == []
+    storage.delete.assert_not_called()

@@ -2,7 +2,7 @@ import asyncio
 import os
 import time
 from functools import partial
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pymupdf
 import pytest
@@ -13,13 +13,15 @@ from pydantic import SecretStr
 
 import app.api.app as api_app
 from app.config import Settings, get_settings
+from app.db.models import DocumentVersion
 from app.db.session import Database
+from app.storage.s3 import create_s3_storage
 from app.vector_store.qdrant.client import QdrantClientManager
 from app.workers import tasks
 from app.workers.outbox import dispatch_one
 
 
-def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path):
+def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog):
     if os.environ.get("TEST_LIVE_OPENAI") != "1":
         pytest.skip("Set TEST_LIVE_OPENAI=1 and disposable test service URLs for the live test.")
     database_url = os.environ["TEST_DATABASE_URL"]
@@ -28,12 +30,17 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path):
     assert base.openai_api_key and base.openai_api_key.get_secret_value().strip()
     collection = f"codex_e2e_{uuid4().hex}"
     queue = f"live-test-{uuid4().hex}"
+    live_s3 = os.environ.get("TEST_LIVE_S3") == "1"
     settings = Settings(
         _env_file=None, database_url=database_url, qdrant_url=base.qdrant_url,
         qdrant_api_key=base.qdrant_api_key, qdrant_collection_name=collection,
         openai_api_key=base.openai_api_key, local_api_key=SecretStr("test-live-key"),
         local_upload_directory=tmp_path, background_processing_enabled=True,
         celery_broker_url=SecretStr(redis_url),
+        s3_bucket=os.environ["TEST_S3_BUCKET"] if live_s3 else None,
+        s3_endpoint_url=os.environ["TEST_S3_ENDPOINT"] if live_s3 else None,
+        s3_access_key=SecretStr(os.environ["TEST_S3_ACCESS_KEY"]) if live_s3 else None,
+        s3_secret_key=SecretStr(os.environ["TEST_S3_SECRET_KEY"]) if live_s3 else None,
     )
     monkeypatch.setattr(api_app, "get_settings", lambda: settings)
     monkeypatch.setattr(tasks, "get_settings", lambda: settings)
@@ -46,10 +53,17 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path):
     body = pdf.tobytes()
     pdf.close()
 
+    source_reference = None
+
     async def dispatch():
+        nonlocal source_reference
         database = Database(settings)
         try:
             async with database.session_factory.begin() as session:
+                if live_s3:
+                    version = await session.get(DocumentVersion, UUID(data["version_id"]))
+                    source_reference = version.source_object_key
+                    assert source_reference.startswith(f"s3://{settings.s3_bucket}/")
                 assert await dispatch_one(session, partial(tasks.celery_app.send_task, queue=queue))
         finally:
             await database.dispose()
@@ -61,8 +75,10 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path):
                 upload = client.post("/documents", content=body, headers=headers | {
                     "Content-Type": "application/pdf", "X-Filename": "sample.pdf",
                 })
-                assert upload.status_code == 202
+                assert upload.status_code == 202, caplog.text
                 data = upload.json()
+                if live_s3:
+                    assert not list(tmp_path.glob("*.pdf"))
                 asyncio.run(dispatch())
                 deadline = time.monotonic() + 180
                 while time.monotonic() < deadline:
@@ -80,12 +96,22 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path):
                 assert "ORCHID-782" in (result.json()["answer"] or "").upper()
                 assert result.json()["citations"]
     finally:
-        redis_client.delete(queue)
-        redis_client.close()
-        tasks.celery_app.close()
         try:
-            client = qdrant.get_client()
-            if client.collection_exists(collection):
-                client.delete_collection(collection)
+            redis_client.delete(queue)
+            redis_client.close()
+            tasks.celery_app.close()
         finally:
-            qdrant.close()
+            try:
+                if source_reference is not None:
+                    storage = create_s3_storage(settings)
+                    try:
+                        storage.delete(storage.key_from_reference(source_reference))
+                    finally:
+                        storage.close()
+            finally:
+                try:
+                    client = qdrant.get_client()
+                    if client.collection_exists(collection):
+                        client.delete_collection(collection)
+                finally:
+                    qdrant.close()
