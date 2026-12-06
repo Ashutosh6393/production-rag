@@ -90,6 +90,6 @@ Copy the printed keys into `.env`. Set `S3_BUCKET=private-documents`, `S3_ENDPOI
 uv run python -c "import boto3; from app.config import get_settings; s = get_settings(); boto3.client('s3', endpoint_url=str(s.s3_endpoint_url), region_name=s.s3_region, aws_access_key_id=s.s3_access_key.get_secret_value(), aws_secret_access_key=s.s3_secret_key.get_secret_value()).create_bucket(Bucket=s.s3_bucket)"
 ```
 
-The service listens only on this computer. Its data stays in a Docker volume across restarts. Removing that volume deletes the stored files. This setup is for local development, not public use.
+The service listens only on this computer. Docker checks whether its status address responds. This does not check bucket access or file writes. Its data stays in a Docker volume across restarts. Removing that volume deletes the stored files. This setup is for local development, not public use.
 
 The API and worker must use the same bucket and settings. Existing local documents remain local. S3 files are downloaded to a temporary directory for processing and removed afterward. If the app stops suddenly, a temporary copy can remain. A failed database save can also leave an unused S3 object; automatic cleanup is not implemented yet.

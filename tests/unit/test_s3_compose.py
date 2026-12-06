@@ -20,3 +20,8 @@ def test_s3_compose_is_opt_in_private_and_persistent():
     assert any(v["type"] == "volume" and v["target"] == "/data" for v in storage["volumes"])
     assert any(v["target"] == "/etc/seaweedfs/s3.json" and v["read_only"] for v in storage["volumes"])
     assert "-s3.config=/etc/seaweedfs/s3.json" in storage["command"]
+    health = storage["healthcheck"]
+    assert health["test"] == ["CMD", "curl", "--fail", "--silent", "--max-time", "3", "http://127.0.0.1:8333/status"]
+    assert health["interval"] == "5s"
+    assert health["timeout"] == "4s"
+    assert health["retries"] == 12
