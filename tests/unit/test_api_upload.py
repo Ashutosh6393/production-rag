@@ -270,6 +270,60 @@ def test_s3_text_upload_uses_text_key(monkeypatch, tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("filename", ["notes.html", "notes.htm"])
+def test_valid_html_upload_is_saved_and_processed(monkeypatch, tmp_path, filename):
+    session = FakeSession()
+    client = _client(monkeypatch, tmp_path, session=session)
+    body = b"<p>A manager approves leave.</p>"
+    with client:
+        response = client.post("/documents", content=body, headers={
+            "Content-Type": "text/html; charset=utf-8", "X-Filename": filename, "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 201
+    assert session.version.original_filename == filename
+    assert session.version.media_type == "text/html"
+    path = client.app.state.document_processor.calls[0]["source_path"]
+    assert path.suffix == ".html" and path.read_bytes() == body
+
+
+@pytest.mark.parametrize("body", [b"", b"not markup", b"<p>bad\xff</p>", b"<p>bad\x00</p>"])
+def test_invalid_html_upload_is_not_saved(monkeypatch, tmp_path, body):
+    client = _client(monkeypatch, tmp_path)
+    with client:
+        response = client.post("/documents", content=body, headers={
+            "Content-Type": "text/html", "X-Filename": "notes.html", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 400
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_html_upload_over_size_limit_is_not_saved(monkeypatch, tmp_path):
+    client = _client(monkeypatch, tmp_path, local_max_upload_bytes=10)
+    with client:
+        response = client.post("/documents", content=b"<p>longer than ten bytes</p>", headers={
+            "Content-Type": "text/html", "X-Filename": "notes.html", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 413
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_s3_html_upload_uses_html_key(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock, Mock
+
+    storage = Mock()
+    storage.reference.side_effect = lambda key: f"s3://private-documents/{key}"
+    monkeypatch.setattr(api_app, "create_s3_storage", Mock(return_value=storage))
+    monkeypatch.setattr("app.api.routes.documents.enqueue_document", AsyncMock(return_value=Mock(id=uuid4())))
+    client = _client(monkeypatch, tmp_path, background_processing_enabled=True)
+    with client:
+        response = client.post("/documents", content=b"<p>hello</p>", headers={
+            "Content-Type": "text/html", "X-Filename": "notes.htm", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 202
+    assert storage.put.call_args.args[0].endswith(".html")
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize(
     ("headers", "body", "expected_status"),
     [

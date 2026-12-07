@@ -106,9 +106,11 @@ class DocumentFormatDetector:
 
         try:
             with source.open("rb") as file:
-                content = file.read(1024 * 1024)
+                content = file.read(1024 * 1024 + 1)
 
-            text = content.decode("utf-8")
+            text = codecs.getincrementaldecoder("utf-8")().decode(
+                content[:1024 * 1024], final=len(content) <= 1024 * 1024
+            )
 
             if "\x00" in text:
                 return False

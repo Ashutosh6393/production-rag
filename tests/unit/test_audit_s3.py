@@ -82,3 +82,9 @@ def test_s3_candidates_include_generated_text_files():
     key = "a" * 32 + ".txt"
     storage, _ = storage_with_pages([{"Contents": [{"Key": key, "LastModified": OLD}]}])
     assert asyncio.run(find_candidates(storage, Session(), cutoff=NOW)) == [key]
+
+
+def test_s3_candidates_include_generated_html_files():
+    key = "a" * 32 + ".html"
+    storage, _ = storage_with_pages([{"Contents": [{"Key": key, "LastModified": OLD}]}])
+    assert asyncio.run(find_candidates(storage, Session(), cutoff=NOW)) == [key]

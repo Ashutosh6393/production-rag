@@ -1,6 +1,6 @@
 # prod-rag
 
-Local PDF and text search and retrieval prototype.
+Local PDF, text, and HTML search and retrieval prototype.
 
 ## Start the local services
 
@@ -17,6 +17,8 @@ PostgreSQL, Qdrant, and Redis ports are bound to this computer only. Their data 
 Send the PDF bytes to `POST /documents`. Set `Content-Type: application/pdf`, `X-Filename: report.pdf`, and `X-API-Key` to the value in `.env`. The API keeps the file under a generated name and returns its document and version IDs. By default, it processes the PDF before returning.
 
 For a plain UTF-8 text file, use `Content-Type: text/plain` and a filename ending in `.txt`. Text answers cite the source file without a page number. The same upload size limit applies.
+
+For an HTML file, use `Content-Type: text/html` and a filename ending in `.html` or `.htm`. The app reads page text without running scripts or loading remote content. Answers cite the source file without a page number. The same upload size limit applies.
 
 ## Search one uploaded PDF
 
@@ -96,4 +98,4 @@ The service listens only on this computer. Docker checks whether its status addr
 
 The API and worker must use the same bucket and settings. Existing local documents remain local. S3 files are downloaded to a temporary directory for processing and removed afterward. If the app stops suddenly, a temporary copy can remain. A failed database save can also leave an unused local file or S3 object; automatic cleanup is not implemented yet.
 
-To list possible unused local uploads, run `uv run python -m app.storage.audit_local`. To check the configured private S3 bucket, run `uv run python -m app.storage.audit_s3`. The database and the selected storage must be available. The S3 credentials need permission to list the bucket. These commands check generated PDF and text files older than one day and do not delete anything. A file can still be in use even if it is listed, for example while an upload is waiting for its database save. Review each file before taking action.
+To list possible unused local uploads, run `uv run python -m app.storage.audit_local`. To check the configured private S3 bucket, run `uv run python -m app.storage.audit_s3`. The database and the selected storage must be available. The S3 credentials need permission to list the bucket. These commands check generated PDF, text, and HTML files older than one day and do not delete anything. A file can still be in use even if it is listed, for example while an upload is waiting for its database save. Review each file before taking action.

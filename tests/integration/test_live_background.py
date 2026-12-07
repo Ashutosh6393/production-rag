@@ -21,7 +21,7 @@ from app.workers import tasks
 from app.workers.outbox import dispatch_one
 
 
-@pytest.mark.parametrize("document_type", ["pdf", "txt"])
+@pytest.mark.parametrize("document_type", ["pdf", "txt", "html"])
 def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog, document_type):
     if os.environ.get("TEST_LIVE_OPENAI") != "1":
         pytest.skip("Set TEST_LIVE_OPENAI=1 and disposable test service URLs for the live test.")
@@ -54,8 +54,10 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog, d
         pdf.new_page().insert_text((72, 72), "The magic project code is ORCHID-782.")
         body = pdf.tobytes()
         pdf.close()
-    else:
+    elif document_type == "txt":
         body = b"The magic project code is ORCHID-782."
+    else:
+        body = b"<html><body><p>The magic project code is ORCHID-782.</p></body></html>"
 
     source_reference = None
 
@@ -77,7 +79,7 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog, d
             with TestClient(api_app.app) as client:
                 headers = {"X-API-Key": "test-live-key"}
                 upload = client.post("/documents", content=body, headers=headers | {
-                    "Content-Type": "application/pdf" if document_type == "pdf" else "text/plain",
+                    "Content-Type": {"pdf": "application/pdf", "txt": "text/plain", "html": "text/html"}[document_type],
                     "X-Filename": f"sample.{document_type}",
                 })
                 assert upload.status_code == 202, caplog.text

@@ -55,6 +55,20 @@ def test_text_upload_and_temporary_copy_keep_text_format():
     assert not path.exists()
 
 
+def test_html_upload_and_temporary_copy_keep_html_format():
+    client = Mock()
+    client.download_fileobj.side_effect = lambda bucket, key, file: file.write(b"<p>private</p>")
+    storage = S3Storage(client, "private-documents")
+    key = "a" * 32 + ".html"
+    storage.put(key, b"<p>private</p>")
+    client.put_object.assert_called_once_with(
+        Bucket="private-documents", Key=key, Body=b"<p>private</p>", ContentType="text/html", IfNoneMatch="*"
+    )
+    with storage.materialize(key) as path:
+        assert path.suffix == ".html"
+        assert path.read_bytes() == b"<p>private</p>"
+
+
 def test_download_creates_and_removes_a_temporary_copy():
     client = Mock()
     client.download_fileobj.side_effect = lambda bucket, key, file: file.write(b"private content")

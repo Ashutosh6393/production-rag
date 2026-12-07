@@ -28,7 +28,7 @@ def test_extracts_visible_html_without_fake_pages(tmp_path, suffix):
     assert all(chunk.source_name == path.name for chunk in chunks)
 
 
-@pytest.mark.parametrize("body", [b"not html", b"<p>bad\xff</p>", b"<p>bad\x00</p>"])
+@pytest.mark.parametrize("body", [b"not html", b"<p>bad\xff</p>", b"<p>bad\x00</p>", b"<p>incomplete\xc3"])
 def test_invalid_html_is_rejected(tmp_path, body):
     path = tmp_path / "bad.html"
     path.write_bytes(body)
@@ -62,3 +62,21 @@ def test_factory_registers_html_parser():
 
     service = create_ingestion_service(embedding_provider=Mock(spec=EmbeddingProvider))
     assert isinstance(service.registry.get(DocumentFormat.HTML), HTMLDocumentParser)
+
+
+def test_html_detection_accepts_multibyte_character_at_preview_boundary(tmp_path):
+    from app.ingestion.detector import DocumentFormatDetector
+    from app.ingestion.formats import DocumentFormat
+
+    path = tmp_path / "large.html"
+    path.write_bytes(b"<p>" + b"a" * (1024 * 1024 - 4) + "€".encode() + b"</p>")
+    assert DocumentFormatDetector().detect(path) is DocumentFormat.HTML
+
+
+def test_html_detection_rejects_incomplete_utf8_at_end_of_file(tmp_path):
+    from app.ingestion.detector import DocumentFormatDetector
+
+    path = tmp_path / "bad.html"
+    path.write_bytes(b"<p>incomplete\xc3")
+    with pytest.raises(InvalidDocumentError):
+        DocumentFormatDetector().detect(path)

@@ -1,4 +1,5 @@
 import asyncio
+import codecs
 import hashlib
 import hmac
 import logging
@@ -18,6 +19,7 @@ from app.db.models.document import Document
 from app.db.models.document_acl import DocumentACL
 from app.db.models.enums import DocumentACLPrincipalType, DocumentPermission, DocumentVersionStatus
 from app.db.models.tenant import Tenant
+from app.ingestion.detector import DocumentFormatDetector
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -43,14 +45,16 @@ async def upload_document(
         raise HTTPException(status_code=401, detail="Invalid API key.")
 
     media_type = request.headers.get("content-type", "").split(";", maxsplit=1)[0].strip().lower()
-    suffixes = {"application/pdf": ".pdf", "text/plain": ".txt"}
-    suffix = suffixes.get(media_type)
-    if suffix is None:
-        raise HTTPException(status_code=415, detail="Content-Type must be application/pdf or text/plain.")
+    suffixes = {"application/pdf": {".pdf"}, "text/plain": {".txt"}, "text/html": {".html", ".htm"}}
+    allowed_suffixes = suffixes.get(media_type)
+    if allowed_suffixes is None:
+        raise HTTPException(status_code=415, detail="Unsupported Content-Type.")
     if not x_filename or len(x_filename) > 255 or any(char in x_filename for char in ("/", "\\", "\0")):
         raise HTTPException(status_code=422, detail="X-Filename must be a plain filename.")
-    if Path(x_filename).suffix.lower() != suffix:
+    original_suffix = Path(x_filename).suffix.lower()
+    if original_suffix not in allowed_suffixes:
         raise HTTPException(status_code=415, detail="X-Filename does not match Content-Type.")
+    suffix = ".html" if media_type == "text/html" else original_suffix
 
     content_length = request.headers.get("content-length")
     if content_length is not None and content_length.isdecimal() and int(content_length) > settings.local_max_upload_bytes:
@@ -80,9 +84,13 @@ async def upload_document(
             raise HTTPException(status_code=400, detail="Text must be valid UTF-8.") from None
         if "\x00" in text or not text.strip():
             raise HTTPException(status_code=400, detail="Text must be nonempty and contain no null bytes.")
+        if media_type == "text/html":
+            preview = codecs.getincrementaldecoder("utf-8")().decode(bytes(body[:1024 * 1024]), final=False)
+            if not DocumentFormatDetector._HTML_TAG_PATTERN.search(preview):
+                raise HTTPException(status_code=400, detail="The request body is not recognizable HTML.")
 
     filename = x_filename.strip()
-    title = filename[:-4].strip()
+    title = Path(filename).stem.strip()
     if not title:
         raise HTTPException(status_code=422, detail="X-Filename must have a non-empty name.")
 
