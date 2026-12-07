@@ -4,6 +4,7 @@ from app.ingestion.embeddings.batching import TokenBatcher
 from app.ingestion.embeddings.provider import OpenAIEmbeddingProvider
 from app.ingestion.embeddings.service import EmbeddingService
 from app.ingestion.formats import DocumentFormat
+from app.ingestion.parsers.html import HTMLDocumentParser
 from app.ingestion.parsers.pdf import PDFParser
 from app.ingestion.parsers.text import TextParser
 from app.ingestion.registry import ParserRegistry
@@ -20,6 +21,7 @@ def create_ingestion_service(
     registry = ParserRegistry()
     registry.register(DocumentFormat.PDF, PDFParser())
     registry.register(DocumentFormat.TXT, TextParser())
+    registry.register(DocumentFormat.HTML, HTMLDocumentParser())
 
     provider = embedding_provider if embedding_provider is not None else OpenAIEmbeddingProvider(api_key=api_key)
 

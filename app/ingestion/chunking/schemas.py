@@ -17,7 +17,7 @@ class DocumentChunk(BaseModel):
 
     @model_validator(mode="after")
     def require_pages_for_paged_documents(self) -> "DocumentChunk":
-        if not self.page_numbers and self.metadata.get("source_format") != "txt":
+        if not self.page_numbers and self.metadata.get("source_format") not in {"txt", "html"}:
             raise ValueError("Page numbers are required for this source format.")
         return self
 
