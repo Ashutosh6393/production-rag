@@ -2,6 +2,7 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -95,6 +96,16 @@ class S3Storage:
     def delete(self, key: str) -> None:
         self._validate_key(key)
         self._client.delete_object(Bucket=self._bucket, Key=key)
+
+    def list_before(self, cutoff: datetime) -> list[str]:
+        keys = []
+        pages = self._client.get_paginator("list_objects_v2").paginate(Bucket=self._bucket)
+        for page in pages:
+            for item in page.get("Contents", []):
+                key = item["Key"]
+                if re.fullmatch(r"[0-9a-f]{32}\.pdf", key) and item["LastModified"] < cutoff:
+                    keys.append(key)
+        return sorted(keys)
 
     @contextmanager
     def materialize(self, key: str) -> Iterator[Path]:
