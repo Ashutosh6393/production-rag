@@ -1,4 +1,6 @@
 import math
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,23 @@ from app.ingestion.schemas import ExtractedPage, ExtractionResult
 _MAX_OCR_PAGES = 20
 _MAX_OCR_PIXELS = 20_000_000
 _OCR_DPI = 150
+_OCR_TIMEOUT_SECONDS = 60
+_OCR_WORKER_PATH = Path(__file__).with_name("ocr_worker.py")
+
+
+def _recognize_page(source: Path, page_index: int, language: str, tessdata_dir: Path | None) -> str:
+    try:
+        result = subprocess.run(
+            [sys.executable, "-I", str(_OCR_WORKER_PATH), str(source), str(page_index), language,
+             str(tessdata_dir) if tessdata_dir is not None else ""],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=_OCR_TIMEOUT_SECONDS,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if len(result.stdout) > 1_000_000:
+            raise ValueError("Recognition output is too large.")
+        return result.stdout.decode("utf-8").strip()
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError, ValueError):
+        raise ExtractionError(f"Text recognition failed on page {page_index + 1}.") from None
 
 
 class PDFParser(DocumentParser):
@@ -71,12 +90,7 @@ class PDFParser(DocumentParser):
                         if pixels <= 0 or pixels > _MAX_OCR_PIXELS:
                             raise ExtractionError("Scanned PDF exceeds the text recognition size limit.")
                         try:
-                            textpage = page.get_textpage_ocr(
-                                language=self.ocr_language, dpi=_OCR_DPI, full=True,
-                                tessdata=str(self.ocr_tessdata_dir) if self.ocr_tessdata_dir is not None else None,
-                            )
-                            extracted = page.get_text("text", textpage=textpage)
-                            text = extracted.strip() if isinstance(extracted, str) else ""
+                            text = _recognize_page(source, page_index, self.ocr_language, self.ocr_tessdata_dir)
                             used_ocr = True
                         except Exception:  # noqa: BLE001 - Recognition errors may contain private content.
                             raise ExtractionError(f"Text recognition failed on page {page_index + 1}.") from None

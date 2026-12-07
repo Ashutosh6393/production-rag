@@ -28,7 +28,7 @@ For a Word file, use a `.docx` filename and `Content-Type: application/vnd.openx
 
 Text recognition is off by default. To turn it on, set `OCR_ENABLED=true` and set `OCR_TESSDATA_DIR` to a directory containing Tesseract language data. Set `OCR_LANGUAGE=eng` for English, or use installed language codes joined with `+`. The [Tesseract project](https://github.com/tesseract-ocr/tessdata_fast) provides language data. The API and worker need the same settings and data.
 
-The app recognizes pages only when they have no extractable text. It keeps the page number and marks recognized text in its saved details. Recognition is limited to 20 pages per document and 20 million rendered pixels per page. Pages that contain some text and a scanned image are not fully recognized. Recognition runs in the processing worker or request process; separate process isolation is not yet implemented.
+The app recognizes pages only when they have no extractable text. It keeps the page number and marks recognized text in its saved details. Recognition is limited to 20 pages per document and 20 million rendered pixels per page. Each page is recognized in a separate process with a 60-second time limit. Pages that contain some text and a scanned image are not fully recognized. Other PDF reading still runs in the app process; this is not a complete operating-system sandbox.
 
 ## Search one uploaded PDF
 

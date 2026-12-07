@@ -39,7 +39,7 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog, d
     live_s3 = os.environ.get("TEST_LIVE_S3") == "1"
     settings = Settings(
         _env_file=None, database_url=database_url, qdrant_url=base.qdrant_url,
-        qdrant_api_key=base.qdrant_api_key, qdrant_collection_name=collection,
+        qdrant_api_key=base.qdrant_api_key, qdrant_collection_name=collection, qdrant_timeout_seconds=60,
         openai_api_key=base.openai_api_key, local_api_key=SecretStr("test-live-key"),
         local_upload_directory=tmp_path, background_processing_enabled=True,
         celery_broker_url=SecretStr(redis_url),
@@ -155,7 +155,11 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog, d
             finally:
                 try:
                     client = qdrant.get_client()
-                    if client.collection_exists(collection):
-                        client.delete_collection(collection)
+                    try:
+                        if client.collection_exists(collection):
+                            client.delete_collection(collection)
+                    except Exception as error:
+                        error.add_note(f"Temporary test collection may need removal: {collection}")
+                        raise
                 finally:
                     qdrant.close()
