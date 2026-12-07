@@ -51,6 +51,8 @@ uv run pytest tests/integration/test_database_transactions.py
 
 Without `TEST_DATABASE_URL`, these tests are skipped. Unit tests do not require a running PostgreSQL database.
 
+GitHub runs the code check and tests on pushes and pull requests. Its test database and Redis service are temporary. Live OpenAI and private S3 tests are separate and require their own test settings.
+
 The message-delivery test also needs `TEST_REDIS_URL` for a disposable Redis service. It creates and deletes its own queue. Run it with `uv run pytest tests/integration/test_outbox_redis.py` after setting both test URLs.
 
 ## Send waiting job messages
