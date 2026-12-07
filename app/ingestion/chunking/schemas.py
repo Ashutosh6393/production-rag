@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class DocumentChunk(BaseModel):
@@ -11,9 +11,15 @@ class DocumentChunk(BaseModel):
     text: str = Field(min_length=1, description="Text of the chunk.")
 
     source_name: str = Field(description="Source of the document.")
-    page_numbers: tuple[int, ...] = Field(min_length=1, description="Page numbers where the chunk appears.")
+    page_numbers: tuple[int, ...] = Field(description="Page numbers where the chunk appears, if any.")
 
     metadata: dict[str, str | int | float | bool] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def require_pages_for_paged_documents(self) -> "DocumentChunk":
+        if not self.page_numbers and self.metadata.get("source_format") != "txt":
+            raise ValueError("Page numbers are required for this source format.")
+        return self
 
 
 # uv run python -c "from app.ingestion.chunking.schemas import DocumentChunk; print('Chunk schema imported successfully')"

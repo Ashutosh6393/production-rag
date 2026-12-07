@@ -11,7 +11,7 @@ class ExtractedPage(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    page_number: int = Field(ge=1, description="Page number in the document.")
+    page_number: int | None = Field(ge=1, description="Page number, or none for unpaged text.")
     text: str = Field(description="Text extracted from the page.")
 
 

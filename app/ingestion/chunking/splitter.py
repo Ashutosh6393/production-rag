@@ -93,7 +93,7 @@ def split_document(
                     chunk_index=chunk_index,
                     text=text,
                     source_name=result.source_name,
-                    page_numbers=(page.page_number,),
+                    page_numbers=(page.page_number,) if page.page_number is not None else (),
                     metadata={
                         "source_format": result.source_format,
                     },
