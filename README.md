@@ -10,6 +10,8 @@ Local PDF, Word, text, and HTML search and retrieval prototype.
 4. Start the API with `uv run python -m app.api`.
 5. Open `http://127.0.0.1:8000/health` for process status or `/health/ready` for service status.
 
+When background processing is enabled, `/health/ready` also checks that Redis responds. This does not check whether a worker is running.
+
 PostgreSQL, Qdrant, and Redis ports are bound to this computer only. Their data stays in Compose volumes. Redis carries work messages when background uploads are enabled. Set `REDIS_HOST_PORT` in `.env` if port 6379 is already in use.
 
 ## Upload one PDF

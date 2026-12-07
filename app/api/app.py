@@ -2,8 +2,10 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import redis.asyncio as redis
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -99,11 +101,26 @@ async def readiness(request: Request) -> JSONResponse:
     except VectorStoreError:
         qdrant_status = "unavailable"
 
-    ready = database_status == qdrant_status == "ready"
+    services = {"database": database_status, "qdrant": qdrant_status}
+    if request.app.state.settings.background_processing_enabled:
+        try:
+            async with asyncio.timeout(3):
+                client = redis.Redis.from_url(
+                    request.app.state.settings.celery_broker_url.get_secret_value(),
+                    socket_connect_timeout=2, socket_timeout=2,
+                )
+                try:
+                    services["redis"] = "ready" if await client.ping() else "unavailable"
+                finally:
+                    await client.aclose()
+        except (RedisError, OSError, ValueError, TimeoutError):
+            services["redis"] = "unavailable"
+
+    ready = all(status == "ready" for status in services.values())
     return JSONResponse(
         status_code=200 if ready else 503,
         content={
             "status": "ready" if ready else "not_ready",
-            "services": {"database": database_status, "qdrant": qdrant_status},
+            "services": services,
         },
     )
