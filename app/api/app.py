@@ -39,7 +39,9 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         processor = DocumentProcessingService(
             database=database,
             ingestion_factory=lambda: create_ingestion_service(
-                api_key=settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
+                api_key=settings.openai_api_key.get_secret_value() if settings.openai_api_key else None,
+                ocr_enabled=settings.ocr_enabled, ocr_language=settings.ocr_language,
+                ocr_tessdata_dir=settings.ocr_tessdata_dir,
             ),
             indexing_service=IndexingService(vector_store),
         )

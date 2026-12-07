@@ -24,6 +24,12 @@ For an HTML file, use `Content-Type: text/html` and a filename ending in `.html`
 
 For a Word file, use a `.docx` filename and `Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document`. The app reads the document body and tables. It does not calculate page layout, so citations have no page number. The upload size limit applies, and expanded document text is limited to 10 MB. Password-protected and malformed files are rejected.
 
+## Read scanned PDFs
+
+Text recognition is off by default. To turn it on, set `OCR_ENABLED=true` and set `OCR_TESSDATA_DIR` to a directory containing Tesseract language data. Set `OCR_LANGUAGE=eng` for English, or use installed language codes joined with `+`. The [Tesseract project](https://github.com/tesseract-ocr/tessdata_fast) provides language data. The API and worker need the same settings and data.
+
+The app recognizes pages only when they have no extractable text. It keeps the page number and marks recognized text in its saved details. Recognition is limited to 20 pages per document and 20 million rendered pixels per page. Pages that contain some text and a scanned image are not fully recognized. Recognition runs in the processing worker or request process; separate process isolation is not yet implemented.
+
 ## Search one uploaded PDF
 
 Send `POST /search` with the returned `document_id`, a question, and the same `X-API-Key`. The API searches the document's published version and returns an answer with source pages. If the PDF does not support an answer, `answer` is `null` and `citations` is empty.

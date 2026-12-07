@@ -2,6 +2,7 @@ import asyncio
 import io
 import os
 import time
+import traceback
 import zipfile
 from functools import partial
 from uuid import UUID, uuid4
@@ -23,10 +24,12 @@ from app.workers import tasks
 from app.workers.outbox import dispatch_one
 
 
-@pytest.mark.parametrize("document_type", ["pdf", "txt", "html", "docx"])
+@pytest.mark.parametrize("document_type", ["pdf", "txt", "html", "docx", "scan"])
 def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog, document_type):
     if os.environ.get("TEST_LIVE_OPENAI") != "1":
         pytest.skip("Set TEST_LIVE_OPENAI=1 and disposable test service URLs for the live test.")
+    if document_type == "scan" and not os.environ.get("TEST_OCR_TESSDATA_DIR"):
+        pytest.skip("Set TEST_OCR_TESSDATA_DIR for the scanned PDF test.")
     database_url = os.environ["TEST_DATABASE_URL"]
     redis_url = os.environ["TEST_REDIS_URL"]
     base = get_settings()
@@ -44,11 +47,24 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog, d
         s3_endpoint_url=os.environ["TEST_S3_ENDPOINT"] if live_s3 else None,
         s3_access_key=SecretStr(os.environ["TEST_S3_ACCESS_KEY"]) if live_s3 else None,
         s3_secret_key=SecretStr(os.environ["TEST_S3_SECRET_KEY"]) if live_s3 else None,
+        ocr_enabled=document_type == "scan",
+        ocr_tessdata_dir=os.environ.get("TEST_OCR_TESSDATA_DIR") if document_type == "scan" else None,
     )
     monkeypatch.setattr(api_app, "get_settings", lambda: settings)
     monkeypatch.setattr(tasks, "get_settings", lambda: settings)
     monkeypatch.setenv("CELERY_BROKER_URL", redis_url)
     monkeypatch.setattr(tasks.celery_app.conf, "broker_url", redis_url)
+    processing_errors = []
+    original_process_job = tasks.process_job
+
+    async def record_failure(*args, **kwargs):
+        try:
+            return await original_process_job(*args, **kwargs)
+        except Exception as error:
+            processing_errors.append((type(error).__name__, [(frame.name, frame.lineno) for frame in traceback.extract_tb(error.__traceback__)]))
+            raise
+
+    monkeypatch.setattr(tasks, "process_job", record_failure)
     redis_client = redis.Redis.from_url(redis_url)
     qdrant = QdrantClientManager(settings)
     if document_type == "pdf":
@@ -56,6 +72,14 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog, d
         pdf.new_page().insert_text((72, 72), "The magic project code is ORCHID-782.")
         body = pdf.tobytes()
         pdf.close()
+    elif document_type == "scan":
+        with pymupdf.open() as original:
+            page = original.new_page(width=600, height=180)
+            page.insert_text((30, 95), "The magic project code is ORCHID-782.", fontsize=22)
+            image = page.get_pixmap(matrix=pymupdf.Matrix(2, 2))
+            with pymupdf.open() as scanned:
+                scanned.new_page(width=600, height=180).insert_image(pymupdf.Rect(0, 0, 600, 180), pixmap=image)
+                body = scanned.tobytes()
     elif document_type == "txt":
         body = b"The magic project code is ORCHID-782."
     elif document_type == "html":
@@ -88,15 +112,16 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog, d
         with start_worker(tasks.celery_app, pool="solo", queues=[queue], perform_ping_check=False, shutdown_timeout=60):  # noqa: SIM117
             with TestClient(api_app.app) as client:
                 headers = {"X-API-Key": "test-live-key"}
+                extension = "pdf" if document_type == "scan" else document_type
                 upload = client.post("/documents", content=body, headers=headers | {
-                    "Content-Type": {"pdf": "application/pdf", "txt": "text/plain", "html": "text/html",
+                    "Content-Type": {"pdf": "application/pdf", "scan": "application/pdf", "txt": "text/plain", "html": "text/html",
                                      "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}[document_type],
-                    "X-Filename": f"sample.{document_type}",
+                    "X-Filename": f"sample.{extension}",
                 })
                 assert upload.status_code == 202, caplog.text
                 data = upload.json()
                 if live_s3:
-                    assert not list(tmp_path.glob(f"*.{document_type}"))
+                    assert not list(tmp_path.glob(f"*.{extension}"))
                 asyncio.run(dispatch())
                 deadline = time.monotonic() + 180
                 while time.monotonic() < deadline:
@@ -106,14 +131,14 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog, d
                     if state in ("SUCCEEDED", "FAILED", "CANCELLED"):
                         break
                     time.sleep(1)
-                assert state == "SUCCEEDED", f"Job did not succeed: {state}"
+                assert state == "SUCCEEDED", f"Job did not succeed: {state}; errors: {processing_errors}\n{caplog.text}"
                 result = client.post("/search", headers=headers, json={
                     "document_id": data["document_id"], "query": "What is the magic project code?",
                 })
                 assert result.status_code == 200
                 assert "ORCHID-782" in (result.json()["answer"] or "").upper()
                 assert result.json()["citations"]
-                assert result.json()["citations"][0]["page_numbers"] == ([1] if document_type == "pdf" else [])
+                assert result.json()["citations"][0]["page_numbers"] == ([1] if document_type in {"pdf", "scan"} else [])
     finally:
         try:
             redis_client.delete(queue)

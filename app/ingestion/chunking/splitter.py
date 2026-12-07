@@ -96,6 +96,7 @@ def split_document(
                     page_numbers=(page.page_number,) if page.page_number is not None else (),
                     metadata={
                         "source_format": result.source_format,
+                        **({"ocr_used": True} if page.ocr_used else {}),
                     },
                 )
             )

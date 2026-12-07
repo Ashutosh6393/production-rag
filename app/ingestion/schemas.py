@@ -13,6 +13,7 @@ class ExtractedPage(BaseModel):
 
     page_number: int | None = Field(ge=1, description="Page number, or none for unpaged text.")
     text: str = Field(description="Text extracted from the page.")
+    ocr_used: bool = Field(default=False, description="Whether text recognition was used on this page.")
 
 
 class ExtractionResult(BaseModel):

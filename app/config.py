@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     s3_access_key: SecretStr | None = None
     s3_secret_key: SecretStr | None = None
     background_processing_enabled: bool = False
+    ocr_enabled: bool = False
+    ocr_language: str = Field(default="eng", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_]+(?:\+[A-Za-z0-9_]+)*$")
+    ocr_tessdata_dir: Path | None = None
     local_api_key: SecretStr | None = None
     local_principal_id: UUID = UUID("00000000-0000-0000-0000-000000000001")
     local_upload_directory: Path = Path("data/uploads")
