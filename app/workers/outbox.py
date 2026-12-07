@@ -15,9 +15,16 @@ async def dispatch_one(session: AsyncSession, send_task: Callable[..., Any]) -> 
     if not session.in_transaction():
         raise ValueError("Open a transaction before sending a saved message.")
 
+    delayed_job = select(IngestionJob.id).where(
+        OutboxEvent.event_type == "document.ingestion.requested",
+        IngestionJob.tenant_id == OutboxEvent.tenant_id,
+        OutboxEvent.payload["job_id"].as_string() == cast(IngestionJob.id, String),
+        IngestionJob.status == IngestionJobStatus.PENDING,
+        IngestionJob.available_at > func.clock_timestamp(),
+    ).exists()
     message = await session.scalar(
         select(OutboxEvent)
-        .where(OutboxEvent.published_at.is_(None))
+        .where(OutboxEvent.published_at.is_(None), ~delayed_job)
         .order_by(OutboxEvent.created_at, OutboxEvent.id)
         .limit(1)
         .with_for_update(skip_locked=True)

@@ -199,7 +199,7 @@ async def retry_unstarted_job(session: AsyncSession, *, job_id: UUID, owner: str
         )
         .values(
             status=IngestionJobStatus.PENDING,
-            available_at=func.clock_timestamp(),
+            available_at=func.clock_timestamp() + func.make_interval(0, 0, 0, 0, 0, 0, IngestionJob.attempt_count * 30),
             started_at=None,
             heartbeat_at=None,
             lease_owner=None,

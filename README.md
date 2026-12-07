@@ -53,7 +53,7 @@ With PostgreSQL, Qdrant, Redis, and the required OpenAI settings available, run:
 uv run celery -A app.workers.tasks:celery_app worker -P solo -Q prod_rag_ingestion
 ```
 
-The worker and API must use the same private upload directory. The worker is an early local implementation. Queue task errors are retried up to five times. Failed private-file downloads are requeued before processing starts, while job attempts remain. The watching sender marks expired jobs failed; it does not restart document processing.
+The worker and API must use the same private upload directory. The worker is an early local implementation. Queue task errors are retried up to five times. Failed private-file downloads are requeued before processing starts, while job attempts remain. The wait increases by 30 seconds per failed attempt. The watching sender marks expired jobs failed; it does not restart document processing.
 
 ## Try background uploads
 

@@ -19,6 +19,7 @@ from app.db.models import (
     OutboxEvent,
     Tenant,
 )
+from app.workers.outbox import dispatch_one
 from app.workers.processing import process_job
 
 
@@ -68,6 +69,22 @@ def test_unstarted_retry_is_claimed_bounded_and_atomic(tmp_path):
                 job = await session.get(IngestionJob, job_id)
                 assert job.status is IngestionJobStatus.PENDING
                 assert await session.scalar(select(func.count()).select_from(OutboxEvent).where(OutboxEvent.tenant_id == tenant_id)) == 2
+                now = await session.scalar(select(func.clock_timestamp()))
+                assert timedelta(seconds=20) < job.available_at - now <= timedelta(seconds=30)
+                assert await claim_job(session, job_id=job_id, owner="early", lease=timedelta(minutes=2)) is None
+                assert not await dispatch_one(session, Mock())
+                other = Tenant(name="Other tenant", slug=f"other-{uuid4().hex}")
+                session.add(other)
+                await session.flush()
+                session.add(OutboxEvent(tenant_id=other.id, event_type="document.ingestion.requested",
+                                        payload={"job_id": str(job_id)}))
+                await session.flush()
+                send = Mock()
+                assert await dispatch_one(session, send)
+                assert send.call_args.kwargs["args"][0] == str(other.id)
+                await session.execute(update(IngestionJob).where(IngestionJob.id == job_id).values(
+                    available_at=func.clock_timestamp() - timedelta(seconds=1)))
+                assert await dispatch_one(session, Mock())
                 assert await claim_job(session, job_id=job_id, owner="owner2", lease=timedelta(minutes=2))
                 await session.execute(update(IngestionJob).where(IngestionJob.id == job_id).values(max_attempts=2))
                 assert await retry_unstarted_job(session, job_id=job_id, owner="owner2") is None
@@ -97,6 +114,11 @@ def test_unstarted_retry_is_claimed_bounded_and_atomic(tmp_path):
                     assert job.attempt_count == attempt
                     assert job.status is (IngestionJobStatus.PENDING if attempt < 3 else IngestionJobStatus.FAILED)
                     assert version.status is (DocumentVersionStatus.QUEUED if attempt < 3 else DocumentVersionStatus.FAILED)
+                    if attempt < 3:
+                        now = await session.scalar(select(func.clock_timestamp()))
+                        assert timedelta(seconds=30 * attempt - 10) < job.available_at - now <= timedelta(seconds=30 * attempt)
+                        await session.execute(update(IngestionJob).where(IngestionJob.id == retry_job_id).values(
+                            available_at=func.clock_timestamp() - timedelta(seconds=1)))
             processor.process_version.assert_not_awaited()
         finally:
             await engine.dispose()

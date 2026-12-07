@@ -27,6 +27,7 @@ def test_retry_adds_message_for_claimed_job():
     statement = str(session.scalar.await_args.args[0]).lower()
     for term in ("lease_owner", "lease_expires_at", "attempt_count", "max_attempts", "document_versions.status"):
         assert term in statement
+    assert "available_at=(clock_timestamp() + make_interval" in statement
     session.flush.assert_awaited_once()
 
 

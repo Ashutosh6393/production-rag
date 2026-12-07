@@ -40,6 +40,16 @@ def test_sender_returns_false_when_no_message_is_waiting():
     assert "published_at is null" in sql and "skip locked" in sql
 
 
+def test_sender_skips_jobs_waiting_for_retry_time():
+    session = Session()
+    assert not asyncio.run(dispatch_one(session, Mock()))
+    sql = str(session.scalar.await_args.args[0].compile(dialect=postgresql.dialect())).lower()
+    assert "not (exists" in sql
+    assert "ingestion_jobs.available_at" in sql
+    assert "ingestion_jobs.tenant_id" in sql
+    assert "clock_timestamp()" in sql
+
+
 def test_sender_sends_stable_ids_and_marks_message_only_after_send():
     message = event()
     session = Session(message)
