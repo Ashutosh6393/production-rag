@@ -93,3 +93,5 @@ uv run python -c "import boto3; from app.config import get_settings; s = get_set
 The service listens only on this computer. Docker checks whether its status address responds. This does not check bucket access or file writes. Its data stays in a Docker volume across restarts. Removing that volume deletes the stored files. This setup is for local development, not public use.
 
 The API and worker must use the same bucket and settings. Existing local documents remain local. S3 files are downloaded to a temporary directory for processing and removed afterward. If the app stops suddenly, a temporary copy can remain. A failed database save can also leave an unused local file or S3 object; automatic cleanup is not implemented yet.
+
+To list possible unused local uploads, run `uv run python -m app.storage.audit_local`. The database and local upload directory must be available. The command checks generated PDF files older than one day and does not delete anything. A file can still be in use even if it is listed, for example while an upload is waiting for its database save. Review each file before taking action. S3 objects are not checked.
