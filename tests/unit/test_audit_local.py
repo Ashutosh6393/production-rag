@@ -62,3 +62,8 @@ def test_database_error_does_not_return_candidates(tmp_path):
 def test_missing_directory_fails(tmp_path):
     with pytest.raises(FileNotFoundError):
         asyncio.run(find_candidates(tmp_path / "missing", Session(), cutoff=200))
+
+
+def test_candidates_include_generated_text_files(tmp_path):
+    path = make_file(tmp_path, "a" * 32 + ".txt", 100)
+    assert asyncio.run(find_candidates(tmp_path, Session(), cutoff=200)) == [path.name]

@@ -23,7 +23,7 @@ def test_storage_rejects_missing_bucket(bucket):
         S3Storage(Mock(), bucket)
 
 
-@pytest.mark.parametrize("key", ["../secret.pdf", "/tmp/file.pdf", "report.pdf", "a" * 32 + ".txt", "A" * 32 + ".pdf"])
+@pytest.mark.parametrize("key", ["../secret.pdf", "/tmp/file.pdf", "report.pdf", "a" * 32 + ".docx", "A" * 32 + ".pdf"])
 def test_storage_rejects_untrusted_keys(key):
     client = Mock()
     storage = S3Storage(client, "private-documents")
@@ -37,6 +37,22 @@ def test_storage_rejects_untrusted_keys(key):
     client.put_object.assert_not_called()
     client.delete_object.assert_not_called()
     client.download_fileobj.assert_not_called()
+
+
+def test_text_upload_and_temporary_copy_keep_text_format():
+    client = Mock()
+    client.download_fileobj.side_effect = lambda bucket, key, file: file.write(b"private text")
+    storage = S3Storage(client, "private-documents")
+    key = "a" * 32 + ".txt"
+    storage.put(key, b"private text")
+    client.put_object.assert_called_once_with(
+        Bucket="private-documents", Key=key, Body=b"private text", ContentType="text/plain", IfNoneMatch="*"
+    )
+    assert storage.key_from_reference(storage.reference(key)) == key
+    with storage.materialize(key) as path:
+        assert path.suffix == ".txt"
+        assert path.read_bytes() == b"private text"
+    assert not path.exists()
 
 
 def test_download_creates_and_removes_a_temporary_copy():

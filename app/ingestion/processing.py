@@ -42,7 +42,7 @@ async def _check_claim(
 
 
 class DocumentProcessingService:
-    """Process a queued PDF and publish its version after vector checks pass."""
+    """Process a queued document and publish its version after vector checks pass."""
 
     def __init__(
         self,
@@ -70,7 +70,7 @@ class DocumentProcessingService:
         claim_job_id: UUID | None = None,
         claim_owner: str | None = None,
     ) -> None:
-        """Extract, store, index, verify, and publish one uploaded PDF version."""
+        """Extract, store, index, verify, and publish one uploaded document version."""
         if (claim_job_id is None) != (claim_owner is None):
             raise ValueError("Both claim job ID and owner are required.")
         if claim_job_id is not None and (

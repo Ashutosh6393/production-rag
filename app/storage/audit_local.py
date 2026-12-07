@@ -13,10 +13,10 @@ from app.db.session import Database
 
 
 async def find_candidates(directory: Path, session: AsyncSession, *, cutoff: float) -> list[str]:
-    """List old local uploads without a visible version reference; never delete them."""
+    """List old local documents without a visible version reference; never delete them."""
     names = []
     for path in directory.iterdir():
-        if re.fullmatch(r"[0-9a-f]{32}\.pdf", path.name) is None:
+        if re.fullmatch(r"[0-9a-f]{32}\.(?:pdf|txt)", path.name) is None:
             continue
         info = path.lstat()
         if stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff:

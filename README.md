@@ -1,6 +1,6 @@
 # prod-rag
 
-Local PDF search and retrieval prototype.
+Local PDF and text search and retrieval prototype.
 
 ## Start the local services
 
@@ -15,6 +15,8 @@ PostgreSQL, Qdrant, and Redis ports are bound to this computer only. Their data 
 ## Upload one PDF
 
 Send the PDF bytes to `POST /documents`. Set `Content-Type: application/pdf`, `X-Filename: report.pdf`, and `X-API-Key` to the value in `.env`. The API keeps the file under a generated name and returns its document and version IDs. By default, it processes the PDF before returning.
+
+For a plain UTF-8 text file, use `Content-Type: text/plain` and a filename ending in `.txt`. Text answers cite the source file without a page number. The same upload size limit applies.
 
 ## Search one uploaded PDF
 
@@ -53,7 +55,7 @@ With PostgreSQL, Qdrant, Redis, and the required OpenAI settings available, run:
 uv run celery -A app.workers.tasks:celery_app worker -P solo -Q prod_rag_ingestion
 ```
 
-The worker and API must use the same private upload directory. The worker is an early local implementation. Queue task errors are retried up to five times. Failed private-file downloads are requeued before processing starts, while job attempts remain. The wait increases by 30 seconds per failed attempt. The watching sender marks expired jobs failed; it does not restart document processing.
+For local files, the worker and API must use the same private upload directory. For S3, they must use the same bucket. The worker is an early local implementation. Queue task errors are retried up to five times. Failed private-file downloads are requeued before processing starts, while job attempts remain. The wait increases by 30 seconds per failed attempt. The watching sender marks expired jobs failed; it does not restart document processing.
 
 ## Try background uploads
 
@@ -94,4 +96,4 @@ The service listens only on this computer. Docker checks whether its status addr
 
 The API and worker must use the same bucket and settings. Existing local documents remain local. S3 files are downloaded to a temporary directory for processing and removed afterward. If the app stops suddenly, a temporary copy can remain. A failed database save can also leave an unused local file or S3 object; automatic cleanup is not implemented yet.
 
-To list possible unused local uploads, run `uv run python -m app.storage.audit_local`. To check the configured private S3 bucket, run `uv run python -m app.storage.audit_s3`. The database and the selected storage must be available. The S3 credentials need permission to list the bucket. These commands check generated PDF files older than one day and do not delete anything. A file can still be in use even if it is listed, for example while an upload is waiting for its database save. Review each file before taking action.
+To list possible unused local uploads, run `uv run python -m app.storage.audit_local`. To check the configured private S3 bucket, run `uv run python -m app.storage.audit_s3`. The database and the selected storage must be available. The S3 credentials need permission to list the bucket. These commands check generated PDF and text files older than one day and do not delete anything. A file can still be in use even if it is listed, for example while an upload is waiting for its database save. Review each file before taking action.

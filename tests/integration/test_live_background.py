@@ -21,7 +21,8 @@ from app.workers import tasks
 from app.workers.outbox import dispatch_one
 
 
-def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog):
+@pytest.mark.parametrize("document_type", ["pdf", "txt"])
+def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog, document_type):
     if os.environ.get("TEST_LIVE_OPENAI") != "1":
         pytest.skip("Set TEST_LIVE_OPENAI=1 and disposable test service URLs for the live test.")
     database_url = os.environ["TEST_DATABASE_URL"]
@@ -48,10 +49,13 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog):
     monkeypatch.setattr(tasks.celery_app.conf, "broker_url", redis_url)
     redis_client = redis.Redis.from_url(redis_url)
     qdrant = QdrantClientManager(settings)
-    pdf = pymupdf.open()
-    pdf.new_page().insert_text((72, 72), "The magic project code is ORCHID-782.")
-    body = pdf.tobytes()
-    pdf.close()
+    if document_type == "pdf":
+        pdf = pymupdf.open()
+        pdf.new_page().insert_text((72, 72), "The magic project code is ORCHID-782.")
+        body = pdf.tobytes()
+        pdf.close()
+    else:
+        body = b"The magic project code is ORCHID-782."
 
     source_reference = None
 
@@ -73,12 +77,13 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog):
             with TestClient(api_app.app) as client:
                 headers = {"X-API-Key": "test-live-key"}
                 upload = client.post("/documents", content=body, headers=headers | {
-                    "Content-Type": "application/pdf", "X-Filename": "sample.pdf",
+                    "Content-Type": "application/pdf" if document_type == "pdf" else "text/plain",
+                    "X-Filename": f"sample.{document_type}",
                 })
                 assert upload.status_code == 202, caplog.text
                 data = upload.json()
                 if live_s3:
-                    assert not list(tmp_path.glob("*.pdf"))
+                    assert not list(tmp_path.glob(f"*.{document_type}"))
                 asyncio.run(dispatch())
                 deadline = time.monotonic() + 180
                 while time.monotonic() < deadline:
@@ -95,6 +100,7 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog):
                 assert result.status_code == 200
                 assert "ORCHID-782" in (result.json()["answer"] or "").upper()
                 assert result.json()["citations"]
+                assert result.json()["citations"][0]["page_numbers"] == ([1] if document_type == "pdf" else [])
     finally:
         try:
             redis_client.delete(queue)

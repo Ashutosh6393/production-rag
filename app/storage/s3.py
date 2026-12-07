@@ -26,7 +26,7 @@ async def _finish_after_cancellation(task: asyncio.Task) -> bool:
 
 
 class S3Storage:
-    """Store generated PDF objects in an existing private bucket."""
+    """Store generated document objects in an existing private bucket."""
 
     def __init__(self, client: Any, bucket: str) -> None:
         self._validate_bucket(bucket)
@@ -43,7 +43,7 @@ class S3Storage:
 
     @staticmethod
     def _validate_key(key: str) -> None:
-        if not isinstance(key, str) or re.fullmatch(r"[0-9a-f]{32}\.pdf", key) is None:
+        if not isinstance(key, str) or re.fullmatch(r"[0-9a-f]{32}\.(?:pdf|txt)", key) is None:
             raise ValueError("Invalid object key.")
 
     def reference(self, key: str) -> str:
@@ -90,7 +90,8 @@ class S3Storage:
     def put(self, key: str, data: bytes) -> None:
         self._validate_key(key)
         self._client.put_object(
-            Bucket=self._bucket, Key=key, Body=data, ContentType="application/pdf", IfNoneMatch="*"
+            Bucket=self._bucket, Key=key, Body=data,
+            ContentType="application/pdf" if key.endswith(".pdf") else "text/plain", IfNoneMatch="*"
         )
 
     def delete(self, key: str) -> None:
@@ -103,7 +104,7 @@ class S3Storage:
         for page in pages:
             for item in page.get("Contents", []):
                 key = item["Key"]
-                if re.fullmatch(r"[0-9a-f]{32}\.pdf", key) and item["LastModified"] < cutoff:
+                if re.fullmatch(r"[0-9a-f]{32}\.(?:pdf|txt)", key) and item["LastModified"] < cutoff:
                     keys.append(key)
         return sorted(keys)
 
@@ -111,7 +112,7 @@ class S3Storage:
     def materialize(self, key: str) -> Iterator[Path]:
         self._validate_key(key)
         with TemporaryDirectory(prefix="prod-rag-") as directory:
-            path = Path(directory) / "document.pdf"
+            path = Path(directory) / f"document{Path(key).suffix}"
             with path.open("wb") as file:
                 self._client.download_fileobj(self._bucket, key, file)
             yield path

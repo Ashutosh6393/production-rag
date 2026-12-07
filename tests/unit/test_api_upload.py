@@ -218,6 +218,58 @@ def test_upload_creates_the_local_tenant_when_missing(monkeypatch, tmp_path) -> 
     assert session.document.tenant_id == session.tenant.id
 
 
+def test_valid_text_upload_is_saved_and_processed(monkeypatch, tmp_path):
+    session = FakeSession()
+    client = _client(monkeypatch, tmp_path, session=session)
+    body = b"A manager approves leave."
+    with client:
+        response = client.post("/documents", content=body, headers={
+            "Content-Type": "text/plain; charset=utf-8", "X-Filename": "notes.txt", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 201
+    assert session.version.media_type == "text/plain"
+    path = client.app.state.document_processor.calls[0]["source_path"]
+    assert path.suffix == ".txt" and path.read_bytes() == body
+
+
+@pytest.mark.parametrize("body", [b"", b"   ", b"invalid\xff", b"has\x00null"])
+def test_invalid_text_upload_is_not_saved(monkeypatch, tmp_path, body):
+    client = _client(monkeypatch, tmp_path)
+    with client:
+        response = client.post("/documents", content=body, headers={
+            "Content-Type": "text/plain", "X-Filename": "notes.txt", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 400
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_text_upload_over_size_limit_is_not_saved(monkeypatch, tmp_path):
+    client = _client(monkeypatch, tmp_path, local_max_upload_bytes=10)
+    with client:
+        response = client.post("/documents", content=b"longer than ten bytes", headers={
+            "Content-Type": "text/plain", "X-Filename": "notes.txt", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 413
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_s3_text_upload_uses_text_key(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock, Mock
+
+    storage = Mock()
+    storage.reference.side_effect = lambda key: f"s3://private-documents/{key}"
+    monkeypatch.setattr(api_app, "create_s3_storage", Mock(return_value=storage))
+    client = _client(monkeypatch, tmp_path, background_processing_enabled=True)
+    monkeypatch.setattr("app.api.routes.documents.enqueue_document", AsyncMock(return_value=Mock(id=uuid4())))
+    with client:
+        response = client.post("/documents", content=b"hello", headers={
+            "Content-Type": "text/plain", "X-Filename": "notes.txt", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 202
+    assert storage.put.call_args.args[0].endswith(".txt")
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize(
     ("headers", "body", "expected_status"),
     [

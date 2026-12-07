@@ -42,34 +42,44 @@ async def upload_document(
     if not hmac.compare_digest(x_api_key.encode("utf-8"), expected_key.encode("utf-8")):
         raise HTTPException(status_code=401, detail="Invalid API key.")
 
-    if request.headers.get("content-type", "").split(";", maxsplit=1)[0].strip().lower() != "application/pdf":
-        raise HTTPException(status_code=415, detail="Content-Type must be application/pdf.")
+    media_type = request.headers.get("content-type", "").split(";", maxsplit=1)[0].strip().lower()
+    suffixes = {"application/pdf": ".pdf", "text/plain": ".txt"}
+    suffix = suffixes.get(media_type)
+    if suffix is None:
+        raise HTTPException(status_code=415, detail="Content-Type must be application/pdf or text/plain.")
     if not x_filename or len(x_filename) > 255 or any(char in x_filename for char in ("/", "\\", "\0")):
-        raise HTTPException(status_code=422, detail="X-Filename must be a plain PDF filename.")
-    if Path(x_filename).suffix.lower() != ".pdf":
-        raise HTTPException(status_code=415, detail="X-Filename must end in .pdf.")
+        raise HTTPException(status_code=422, detail="X-Filename must be a plain filename.")
+    if Path(x_filename).suffix.lower() != suffix:
+        raise HTTPException(status_code=415, detail="X-Filename does not match Content-Type.")
 
     content_length = request.headers.get("content-length")
     if content_length is not None and content_length.isdecimal() and int(content_length) > settings.local_max_upload_bytes:
-        raise HTTPException(status_code=413, detail="PDF exceeds the upload size limit.")
+        raise HTTPException(status_code=413, detail="Document exceeds the upload size limit.")
 
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
         if len(body) > settings.local_max_upload_bytes:
-            raise HTTPException(status_code=413, detail="PDF exceeds the upload size limit.")
-    if not body.startswith(b"%PDF-"):
-        raise HTTPException(status_code=400, detail="The request body is not a valid PDF.")
-
-    try:
-        pdf = pymupdf.open(stream=bytes(body), filetype="pdf")
-    except (pymupdf.FileDataError, pymupdf.EmptyFileError):
-        raise HTTPException(status_code=400, detail="The request body is not a valid PDF.") from None
-    with pdf:
-        if not pdf.is_pdf or pdf.needs_pass or pdf.page_count == 0:
-            raise HTTPException(status_code=400, detail="The PDF is empty, encrypted, or invalid.")
-        if pdf.page_count > settings.local_max_pdf_pages:
-            raise HTTPException(status_code=413, detail="PDF exceeds the page limit.")
+            raise HTTPException(status_code=413, detail="Document exceeds the upload size limit.")
+    if suffix == ".pdf":
+        if not body.startswith(b"%PDF-"):
+            raise HTTPException(status_code=400, detail="The request body is not a valid PDF.")
+        try:
+            pdf = pymupdf.open(stream=bytes(body), filetype="pdf")
+        except (pymupdf.FileDataError, pymupdf.EmptyFileError):
+            raise HTTPException(status_code=400, detail="The request body is not a valid PDF.") from None
+        with pdf:
+            if not pdf.is_pdf or pdf.needs_pass or pdf.page_count == 0:
+                raise HTTPException(status_code=400, detail="The PDF is empty, encrypted, or invalid.")
+            if pdf.page_count > settings.local_max_pdf_pages:
+                raise HTTPException(status_code=413, detail="PDF exceeds the page limit.")
+    else:
+        try:
+            text = body.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise HTTPException(status_code=400, detail="Text must be valid UTF-8.") from None
+        if "\x00" in text or not text.strip():
+            raise HTTPException(status_code=400, detail="Text must be nonempty and contain no null bytes.")
 
     filename = x_filename.strip()
     title = filename[:-4].strip()
@@ -77,7 +87,7 @@ async def upload_document(
         raise HTTPException(status_code=422, detail="X-Filename must have a non-empty name.")
 
     storage = request.app.state.s3_storage
-    generated_key = f"{uuid4().hex}.pdf"
+    generated_key = f"{uuid4().hex}{suffix}"
     source_path = None
     if storage is None:
         storage_directory = settings.local_upload_directory.resolve()
@@ -123,7 +133,7 @@ async def upload_document(
                 document_id=document.id,
             )
             version.original_filename = filename
-            version.media_type = "application/pdf"
+            version.media_type = media_type
             version.source_object_key = source_object_key
             version.content_sha256 = hashlib.sha256(body).hexdigest()
             version.size_bytes = len(body)

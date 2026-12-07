@@ -76,3 +76,9 @@ def test_s3_database_failure_does_not_return_candidates():
     with pytest.raises(RuntimeError, match="database unavailable"):
         asyncio.run(find_candidates(storage, Session(fail=True), cutoff=NOW))
     client.delete_object.assert_not_called()
+
+
+def test_s3_candidates_include_generated_text_files():
+    key = "a" * 32 + ".txt"
+    storage, _ = storage_with_pages([{"Contents": [{"Key": key, "LastModified": OLD}]}])
+    assert asyncio.run(find_candidates(storage, Session(), cutoff=NOW)) == [key]
