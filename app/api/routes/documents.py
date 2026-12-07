@@ -20,10 +20,13 @@ from app.db.models.document_acl import DocumentACL
 from app.db.models.enums import DocumentACLPrincipalType, DocumentPermission, DocumentVersionStatus
 from app.db.models.tenant import Tenant
 from app.ingestion.detector import DocumentFormatDetector
+from app.ingestion.exceptions import InvalidDocumentError
+from app.ingestion.parsers.docx import DOCXParser
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 _PLACEHOLDER_KEYS = {"change-me", "changeme", "your-api-key", "local-dev-only"}
+_DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
 def require_local_api_key(settings: Settings) -> str:
@@ -45,7 +48,8 @@ async def upload_document(
         raise HTTPException(status_code=401, detail="Invalid API key.")
 
     media_type = request.headers.get("content-type", "").split(";", maxsplit=1)[0].strip().lower()
-    suffixes = {"application/pdf": {".pdf"}, "text/plain": {".txt"}, "text/html": {".html", ".htm"}}
+    suffixes = {"application/pdf": {".pdf"}, "text/plain": {".txt"}, "text/html": {".html", ".htm"},
+                _DOCX_TYPE: {".docx"}}
     allowed_suffixes = suffixes.get(media_type)
     if allowed_suffixes is None:
         raise HTTPException(status_code=415, detail="Unsupported Content-Type.")
@@ -77,6 +81,13 @@ async def upload_document(
                 raise HTTPException(status_code=400, detail="The PDF is empty, encrypted, or invalid.")
             if pdf.page_count > settings.local_max_pdf_pages:
                 raise HTTPException(status_code=413, detail="PDF exceeds the page limit.")
+    elif suffix == ".docx":
+        try:
+            document = await asyncio.to_thread(DOCXParser().parse_bytes, bytes(body), x_filename)
+        except InvalidDocumentError:
+            raise HTTPException(status_code=400, detail="The request body is not a valid Word document.") from None
+        if not document.full_text.strip():
+            raise HTTPException(status_code=400, detail="The Word document contains no text.")
     else:
         try:
             text = body.decode("utf-8-sig")

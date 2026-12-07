@@ -43,7 +43,7 @@ class S3Storage:
 
     @staticmethod
     def _validate_key(key: str) -> None:
-        if not isinstance(key, str) or re.fullmatch(r"[0-9a-f]{32}\.(?:pdf|txt|html)", key) is None:
+        if not isinstance(key, str) or re.fullmatch(r"[0-9a-f]{32}\.(?:pdf|txt|html|docx)", key) is None:
             raise ValueError("Invalid object key.")
 
     def reference(self, key: str) -> str:
@@ -91,7 +91,8 @@ class S3Storage:
         self._validate_key(key)
         self._client.put_object(
             Bucket=self._bucket, Key=key, Body=data,
-            ContentType={".pdf": "application/pdf", ".txt": "text/plain", ".html": "text/html"}[Path(key).suffix],
+            ContentType={".pdf": "application/pdf", ".txt": "text/plain", ".html": "text/html",
+                         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}[Path(key).suffix],
             IfNoneMatch="*"
         )
 
@@ -105,7 +106,7 @@ class S3Storage:
         for page in pages:
             for item in page.get("Contents", []):
                 key = item["Key"]
-                if re.fullmatch(r"[0-9a-f]{32}\.(?:pdf|txt|html)", key) and item["LastModified"] < cutoff:
+                if re.fullmatch(r"[0-9a-f]{32}\.(?:pdf|txt|html|docx)", key) and item["LastModified"] < cutoff:
                     keys.append(key)
         return sorted(keys)
 

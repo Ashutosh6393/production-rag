@@ -72,3 +72,8 @@ def test_candidates_include_generated_text_files(tmp_path):
 def test_candidates_include_generated_html_files(tmp_path):
     path = make_file(tmp_path, "a" * 32 + ".html", 100)
     assert asyncio.run(find_candidates(tmp_path, Session(), cutoff=200)) == [path.name]
+
+
+def test_candidates_include_generated_docx_files(tmp_path):
+    path = make_file(tmp_path, "a" * 32 + ".docx", 100)
+    assert asyncio.run(find_candidates(tmp_path, Session(), cutoff=200)) == [path.name]

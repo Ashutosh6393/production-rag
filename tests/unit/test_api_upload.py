@@ -324,6 +324,87 @@ def test_s3_html_upload_uses_html_key(monkeypatch, tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def _docx_bytes(xml=None):
+    import io
+    import zipfile
+
+    if xml is None:
+        xml = ('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+               '<w:body><w:p><w:r><w:t>A manager approves leave.</w:t></w:r></w:p></w:body></w:document>')
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", xml)
+    return output.getvalue()
+
+
+_DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def test_valid_docx_upload_is_saved_and_processed(monkeypatch, tmp_path):
+    session = FakeSession()
+    client = _client(monkeypatch, tmp_path, session=session)
+    body = _docx_bytes()
+    with client:
+        response = client.post("/documents", content=body, headers={
+            "Content-Type": _DOCX_TYPE, "X-Filename": "notes.docx", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 201
+    assert session.version.media_type == _DOCX_TYPE
+    path = client.app.state.document_processor.calls[0]["source_path"]
+    assert path.suffix == ".docx" and path.read_bytes() == body
+
+
+@pytest.mark.parametrize("body", [b"", b"not a zip", _docx_bytes("<broken>"),
+                                 _docx_bytes('<!DOCTYPE x [<!ENTITY x "secret">]><x>&x;</x>')])
+def test_invalid_docx_upload_is_not_saved(monkeypatch, tmp_path, body):
+    client = _client(monkeypatch, tmp_path)
+    with client:
+        response = client.post("/documents", content=body, headers={
+            "Content-Type": _DOCX_TYPE, "X-Filename": "notes.docx", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 400
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_docx_upload_rejects_oversized_document_xml(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.ingestion.parsers.docx._MAX_DOCUMENT_BYTES", 16)
+    client = _client(monkeypatch, tmp_path)
+    with client:
+        response = client.post("/documents", content=_docx_bytes(), headers={
+            "Content-Type": _DOCX_TYPE, "X-Filename": "notes.docx", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 400
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_docx_upload_over_size_limit_is_not_saved(monkeypatch, tmp_path):
+    client = _client(monkeypatch, tmp_path, local_max_upload_bytes=10)
+    with client:
+        response = client.post("/documents", content=_docx_bytes(), headers={
+            "Content-Type": _DOCX_TYPE, "X-Filename": "notes.docx", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 413
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_s3_docx_upload_uses_word_key(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock, Mock
+
+    storage = Mock()
+    storage.reference.side_effect = lambda key: f"s3://private-documents/{key}"
+    monkeypatch.setattr(api_app, "create_s3_storage", Mock(return_value=storage))
+    monkeypatch.setattr("app.api.routes.documents.enqueue_document", AsyncMock(return_value=Mock(id=uuid4())))
+    client = _client(monkeypatch, tmp_path, background_processing_enabled=True)
+    with client:
+        response = client.post("/documents", content=_docx_bytes(), headers={
+            "Content-Type": _DOCX_TYPE, "X-Filename": "notes.docx", "X-API-Key": "test-local-api-key",
+        })
+    assert response.status_code == 202
+    assert storage.put.call_args.args[0].endswith(".docx")
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize(
     ("headers", "body", "expected_status"),
     [

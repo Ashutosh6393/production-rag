@@ -1,4 +1,5 @@
 import zipfile
+from io import BytesIO
 from pathlib import Path
 from xml.parsers import expat
 
@@ -21,6 +22,13 @@ class DOCXParser(DocumentParser):
             raise InvalidDocumentError(f"Word source is not a file: {source.name}")
         if source.suffix.lower() != ".docx":
             raise UnsupportedDocumentError(f"Unsupported file extension: {source.suffix}")
+        return self._parse(source, source.name)
+
+    def parse_bytes(self, content: bytes, source_name: str) -> ExtractionResult:
+        """Validate and read a Word document before saving its bytes."""
+        return self._parse(BytesIO(content), source_name)
+
+    def _parse(self, source: Path | BytesIO, source_name: str) -> ExtractionResult:
         try:
             with zipfile.ZipFile(source) as archive:
                 entries = archive.infolist()
@@ -98,5 +106,5 @@ class DOCXParser(DocumentParser):
             raise InvalidDocumentError("Word document XML is invalid.") from None
         if root != _WORD_NS + "document" or not saw_body:
             raise InvalidDocumentError("Word document XML has an invalid structure.")
-        return ExtractionResult(source_name=source.name, source_format="docx", page_count=0,
+        return ExtractionResult(source_name=source_name, source_format="docx", page_count=0,
                                 pages=(ExtractedPage(page_number=None, text="".join(parts).strip()),))

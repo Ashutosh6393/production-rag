@@ -1,6 +1,8 @@
 import asyncio
+import io
 import os
 import time
+import zipfile
 from functools import partial
 from uuid import UUID, uuid4
 
@@ -21,7 +23,7 @@ from app.workers import tasks
 from app.workers.outbox import dispatch_one
 
 
-@pytest.mark.parametrize("document_type", ["pdf", "txt", "html"])
+@pytest.mark.parametrize("document_type", ["pdf", "txt", "html", "docx"])
 def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog, document_type):
     if os.environ.get("TEST_LIVE_OPENAI") != "1":
         pytest.skip("Set TEST_LIVE_OPENAI=1 and disposable test service URLs for the live test.")
@@ -56,8 +58,16 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog, d
         pdf.close()
     elif document_type == "txt":
         body = b"The magic project code is ORCHID-782."
-    else:
+    elif document_type == "html":
         body = b"<html><body><p>The magic project code is ORCHID-782.</p></body></html>"
+    else:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+            archive.writestr("word/document.xml",
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                '<w:body><w:p><w:r><w:t>The magic project code is ORCHID-782.</w:t></w:r></w:p></w:body></w:document>')
+        body = buffer.getvalue()
 
     source_reference = None
 
@@ -79,7 +89,8 @@ def test_live_background_upload_to_cited_answer(monkeypatch, tmp_path, caplog, d
             with TestClient(api_app.app) as client:
                 headers = {"X-API-Key": "test-live-key"}
                 upload = client.post("/documents", content=body, headers=headers | {
-                    "Content-Type": {"pdf": "application/pdf", "txt": "text/plain", "html": "text/html"}[document_type],
+                    "Content-Type": {"pdf": "application/pdf", "txt": "text/plain", "html": "text/html",
+                                     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}[document_type],
                     "X-Filename": f"sample.{document_type}",
                 })
                 assert upload.status_code == 202, caplog.text

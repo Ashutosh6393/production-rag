@@ -23,7 +23,7 @@ def test_storage_rejects_missing_bucket(bucket):
         S3Storage(Mock(), bucket)
 
 
-@pytest.mark.parametrize("key", ["../secret.pdf", "/tmp/file.pdf", "report.pdf", "a" * 32 + ".docx", "A" * 32 + ".pdf"])
+@pytest.mark.parametrize("key", ["../secret.pdf", "/tmp/file.pdf", "report.pdf", "a" * 32 + ".exe", "A" * 32 + ".pdf"])
 def test_storage_rejects_untrusted_keys(key):
     client = Mock()
     storage = S3Storage(client, "private-documents")
@@ -67,6 +67,21 @@ def test_html_upload_and_temporary_copy_keep_html_format():
     with storage.materialize(key) as path:
         assert path.suffix == ".html"
         assert path.read_bytes() == b"<p>private</p>"
+
+
+def test_docx_upload_and_temporary_copy_keep_word_format():
+    client = Mock()
+    client.download_fileobj.side_effect = lambda bucket, key, file: file.write(b"private word document")
+    storage = S3Storage(client, "private-documents")
+    key = "a" * 32 + ".docx"
+    storage.put(key, b"private word document")
+    client.put_object.assert_called_once_with(
+        Bucket="private-documents", Key=key, Body=b"private word document",
+        ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document", IfNoneMatch="*"
+    )
+    with storage.materialize(key) as path:
+        assert path.suffix == ".docx"
+        assert path.read_bytes() == b"private word document"
 
 
 def test_download_creates_and_removes_a_temporary_copy():
