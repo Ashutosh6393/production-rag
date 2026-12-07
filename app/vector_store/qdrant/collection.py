@@ -67,7 +67,7 @@ class QdrantCollectionManager:
                 exists = client.collection_exists(
                     collection_name=self._collection_name
                 )
-            except Exception:
+            except Exception:  # noqa: BLE001 - Keep the original creation error if the recheck fails.
                 exists = False
 
             if exists:

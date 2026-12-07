@@ -371,7 +371,7 @@ class QdrantVectorStore(VectorStore):
         if isinstance(query_vector, (str, bytes)) or not isinstance(
             query_vector, Sequence
         ):
-            raise ValueError("query_vector must be a non-empty sequence of numbers.")
+            raise ValueError("query_vector must be a non-empty sequence of numbers.")  # noqa: TRY004 - Existing API contract.
 
         if not query_vector:
             raise ValueError("query_vector cannot be empty.")
@@ -380,7 +380,7 @@ class QdrantVectorStore(VectorStore):
 
         for value in query_vector:
             if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise ValueError("query_vector must contain only numeric values.")
+                raise ValueError("query_vector must contain only numeric values.")  # noqa: TRY004 - Existing API contract.
 
             numeric_value = float(value)
 
