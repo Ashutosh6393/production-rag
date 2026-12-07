@@ -37,6 +37,8 @@ The local caller can search PDFs uploaded with the same local API key. This prot
 
 ## Check a document
 
+Send `GET /documents` with `X-API-Key` to list documents you can read. The list returns up to 25 items by default. Set `limit` from 1 to 100. If `next_after` is present, pass it as `after` to get the next page.
+
 Send `GET /documents/{document_id}` with the same `X-API-Key`. The response includes the title, the published version ID, and the latest version's status and filename. A document you cannot read returns not found. Storage locations and document text are not included.
 
 ## Database integration tests

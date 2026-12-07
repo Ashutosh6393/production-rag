@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pymupdf
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import exists, select
@@ -45,11 +45,63 @@ class DocumentStatusResponse(BaseModel):
     latest_version: DocumentVersionResponse | None
 
 
+class DocumentListItem(BaseModel):
+    document_id: UUID
+    title: str
+    published_version_id: UUID | None
+
+
+class DocumentListResponse(BaseModel):
+    documents: list[DocumentListItem]
+    next_after: UUID | None
+
+
 def require_local_api_key(settings: Settings) -> str:
     key = settings.local_api_key.get_secret_value() if settings.local_api_key is not None else ""
     if not key.strip() or key.strip().lower() in _PLACEHOLDER_KEYS:
         raise RuntimeError("LOCAL_API_KEY must be set to a non-empty, non-placeholder value.")
     return key
+
+
+def _readable_documents(settings: Settings):
+    acl = exists(select(DocumentACL.id).where(
+        DocumentACL.tenant_id == Document.tenant_id,
+        DocumentACL.document_id == Document.id,
+        DocumentACL.principal_type == DocumentACLPrincipalType.USER,
+        DocumentACL.principal_id == settings.local_principal_id,
+        DocumentACL.permission.in_((DocumentPermission.READ, DocumentPermission.ADMIN)),
+    ))
+    return select(Document).join(Tenant, Tenant.id == Document.tenant_id).where(
+        Tenant.slug == "local",
+        Tenant.is_active.is_(True),
+        Document.archived_at.is_(None),
+        acl,
+    )
+
+
+@router.get("/documents", response_model=DocumentListResponse)
+async def list_documents(
+    request: Request, x_api_key: str = Header(default=""), limit: int = Query(default=25, ge=1, le=100),
+    after: UUID | None = None,
+) -> DocumentListResponse:
+    settings: Settings = request.app.state.settings
+    if not hmac.compare_digest(x_api_key.encode("utf-8"), require_local_api_key(settings).encode("utf-8")):
+        raise HTTPException(status_code=401, detail="Invalid API key.")
+    statement = _readable_documents(settings)
+    if after is not None:
+        statement = statement.where(Document.id > after)
+    try:
+        async with request.app.state.database.session_factory.begin() as session:
+            rows = list(await session.scalars(statement.order_by(Document.id).limit(limit + 1)))
+    except SQLAlchemyError as error:
+        logger.warning("Document list failed: %s", type(error).__name__)
+        raise HTTPException(status_code=503, detail="Document list is temporarily unavailable.") from None
+    page = rows[:limit]
+    return DocumentListResponse(
+        documents=[DocumentListItem(document_id=row.id, title=row.title, published_version_id=row.published_version_id)
+                   for row in page],
+        next_after=page[-1].id if len(rows) > limit else None,
+    )
 
 
 @router.get("/documents/{document_id}", response_model=DocumentStatusResponse)
@@ -61,20 +113,7 @@ async def document_status(
     if not hmac.compare_digest(x_api_key.encode("utf-8"), expected_key.encode("utf-8")):
         raise HTTPException(status_code=401, detail="Invalid API key.")
 
-    acl = exists(select(DocumentACL.id).where(
-        DocumentACL.tenant_id == Document.tenant_id,
-        DocumentACL.document_id == Document.id,
-        DocumentACL.principal_type == DocumentACLPrincipalType.USER,
-        DocumentACL.principal_id == settings.local_principal_id,
-        DocumentACL.permission.in_((DocumentPermission.READ, DocumentPermission.ADMIN)),
-    ))
-    statement = select(Document).join(Tenant, Tenant.id == Document.tenant_id).where(
-        Document.id == document_id,
-        Tenant.slug == "local",
-        Tenant.is_active.is_(True),
-        Document.archived_at.is_(None),
-        acl,
-    )
+    statement = _readable_documents(settings).where(Document.id == document_id)
     try:
         async with request.app.state.database.session_factory.begin() as session:
             document = await session.scalar(statement)

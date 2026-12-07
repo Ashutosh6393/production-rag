@@ -42,11 +42,13 @@ def test_document_lookup_enforces_access_and_returns_latest():
                 await session.flush()
                 docs = [Document(tenant_id=local.id, title="Allowed"), Document(tenant_id=local.id, title="Denied"),
                         Document(tenant_id=local.id, title="Archived", archived_at=datetime.now(UTC)),
-                        Document(tenant_id=other.id, title="Other")]
+                        Document(tenant_id=other.id, title="Other"),
+                        Document(tenant_id=local.id, title="Also allowed")]
                 session.add_all(docs)
                 await session.flush()
                 for document, permission in zip(docs, [DocumentPermission.READ, DocumentPermission.WRITE,
-                                                        DocumentPermission.READ, DocumentPermission.READ], strict=True):
+                                                        DocumentPermission.READ, DocumentPermission.READ,
+                                                        DocumentPermission.READ], strict=True):
                     session.add(DocumentACL(tenant_id=document.tenant_id, document_id=document.id,
                                             principal_type=DocumentACLPrincipalType.USER,
                                             principal_id=principal, permission=permission))
@@ -91,7 +93,16 @@ def test_document_lookup_enforces_access_and_returns_latest():
         assert result.json()["published_version_id"] == str(versions[0])
         assert result.json()["latest_version"]["version_id"] == str(versions[1])
         assert result.json()["latest_version"]["status"] == "QUEUED"
-        for document_id in [*ids[1:], uuid4()]:
+        for document_id in [*ids[1:4], uuid4()]:
             assert client.get(f"/documents/{document_id}", headers=headers).status_code == 404
+        page1 = client.get("/documents?limit=1", headers=headers)
+        assert page1.status_code == 200
+        assert page1.json()["next_after"]
+        page2 = client.get("/documents", params={"limit": 1, "after": page1.json()["next_after"]}, headers=headers)
+        assert page2.status_code == 200 and page2.json()["next_after"] is None
+        assert {page1.json()["documents"][0]["document_id"], page2.json()["documents"][0]["document_id"]} == {
+            str(ids[0]), str(ids[4])
+        }
         asyncio.run(disable(tenant_id))
         assert client.get(f"/documents/{ids[0]}", headers=headers).status_code == 404
+        assert client.get("/documents", headers=headers).json()["documents"] == []
