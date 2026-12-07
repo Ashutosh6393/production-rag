@@ -35,6 +35,10 @@ Send `POST /search` with the returned `document_id`, a question, and the same `X
 
 The local caller can search PDFs uploaded with the same local API key. This prototype does not yet have separate user accounts or document-sharing controls.
 
+## Check a document
+
+Send `GET /documents/{document_id}` with the same `X-API-Key`. The response includes the title, the published version ID, and the latest version's status and filename. A document you cannot read returns not found. Storage locations and document text are not included.
+
 ## Database integration tests
 
 These tests create records and require a disposable PostgreSQL database. Never point them at a database containing data you need. Apply migrations to that disposable database, then set `TEST_DATABASE_URL` to its `postgresql+asyncpg` connection URL and run:

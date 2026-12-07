@@ -4,12 +4,13 @@ import hashlib
 import hmac
 import logging
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pymupdf
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from pydantic import BaseModel
+from sqlalchemy import exists, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import Settings
@@ -17,6 +18,7 @@ from app.db.jobs import enqueue_document
 from app.db.lifecycle import DocumentLifecycleError, DocumentLifecycleService
 from app.db.models.document import Document
 from app.db.models.document_acl import DocumentACL
+from app.db.models.document_version import DocumentVersion
 from app.db.models.enums import DocumentACLPrincipalType, DocumentPermission, DocumentVersionStatus
 from app.db.models.tenant import Tenant
 from app.ingestion.detector import DocumentFormatDetector
@@ -29,11 +31,71 @@ _PLACEHOLDER_KEYS = {"change-me", "changeme", "your-api-key", "local-dev-only"}
 _DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
+class DocumentVersionResponse(BaseModel):
+    version_id: UUID
+    version_number: int
+    status: str
+    original_filename: str | None
+
+
+class DocumentStatusResponse(BaseModel):
+    document_id: UUID
+    title: str
+    published_version_id: UUID | None
+    latest_version: DocumentVersionResponse | None
+
+
 def require_local_api_key(settings: Settings) -> str:
     key = settings.local_api_key.get_secret_value() if settings.local_api_key is not None else ""
     if not key.strip() or key.strip().lower() in _PLACEHOLDER_KEYS:
         raise RuntimeError("LOCAL_API_KEY must be set to a non-empty, non-placeholder value.")
     return key
+
+
+@router.get("/documents/{document_id}", response_model=DocumentStatusResponse)
+async def document_status(
+    document_id: UUID, request: Request, x_api_key: str = Header(default="")
+) -> DocumentStatusResponse:
+    settings: Settings = request.app.state.settings
+    expected_key = require_local_api_key(settings)
+    if not hmac.compare_digest(x_api_key.encode("utf-8"), expected_key.encode("utf-8")):
+        raise HTTPException(status_code=401, detail="Invalid API key.")
+
+    acl = exists(select(DocumentACL.id).where(
+        DocumentACL.tenant_id == Document.tenant_id,
+        DocumentACL.document_id == Document.id,
+        DocumentACL.principal_type == DocumentACLPrincipalType.USER,
+        DocumentACL.principal_id == settings.local_principal_id,
+        DocumentACL.permission.in_((DocumentPermission.READ, DocumentPermission.ADMIN)),
+    ))
+    statement = select(Document).join(Tenant, Tenant.id == Document.tenant_id).where(
+        Document.id == document_id,
+        Tenant.slug == "local",
+        Tenant.is_active.is_(True),
+        Document.archived_at.is_(None),
+        acl,
+    )
+    try:
+        async with request.app.state.database.session_factory.begin() as session:
+            document = await session.scalar(statement)
+            if document is None:
+                raise HTTPException(status_code=404, detail="Document not found.")
+            latest = await session.scalar(
+                select(DocumentVersion).where(
+                    DocumentVersion.tenant_id == document.tenant_id,
+                    DocumentVersion.document_id == document.id,
+                ).order_by(DocumentVersion.version_number.desc()).limit(1)
+            )
+    except SQLAlchemyError as error:
+        logger.warning("Document lookup failed: %s", type(error).__name__)
+        raise HTTPException(status_code=503, detail="Document status is temporarily unavailable.") from None
+
+    version = None if latest is None else DocumentVersionResponse(
+        version_id=latest.id, version_number=latest.version_number, status=latest.status.value,
+        original_filename=latest.original_filename,
+    )
+    return DocumentStatusResponse(document_id=document.id, title=document.title,
+                                  published_version_id=document.published_version_id, latest_version=version)
 
 
 @router.post("/documents", status_code=201, response_model=None)
