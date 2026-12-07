@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.db.jobs import claim_job, complete_job, fail_job, renew_job_claim
+from app.db.jobs import claim_job, complete_job, fail_job, renew_job_claim, retry_unstarted_job
 from app.db.lifecycle import DocumentLifecycleError, DocumentLifecycleService
 from app.db.models import DocumentVersion, DocumentVersionStatus, IngestionJob
 from app.db.session import Database
@@ -100,15 +100,20 @@ async def process_job(
     except Exception as error:
         try:
             async with database.session_factory.begin() as session:
+                retried = None
                 if not started:
-                    await _check_claim(session, tenant_id=tenant_id, document_id=document_id, version_id=version_id,
-                                       job_id=job_id, owner=owner)
-                    await DocumentLifecycleService().transition_version(
-                        session, tenant_id=tenant_id, version_id=version_id, target_status=DocumentVersionStatus.FAILED
-                    )
-                recorded = await fail_job(session, job_id=job_id, owner=owner, error_code="PROCESSING_FAILED")
-                if recorded is None:
-                    error.add_note("The job failure could not be recorded.")
+                    retried = await retry_unstarted_job(session, job_id=job_id, owner=owner)
+                    if retried is None:
+                        await _check_claim(session, tenant_id=tenant_id, document_id=document_id, version_id=version_id,
+                                           job_id=job_id, owner=owner)
+                        await DocumentLifecycleService().transition_version(
+                            session, tenant_id=tenant_id, version_id=version_id,
+                            target_status=DocumentVersionStatus.FAILED
+                        )
+                if retried is None:
+                    recorded = await fail_job(session, job_id=job_id, owner=owner, error_code="PROCESSING_FAILED")
+                    if recorded is None:
+                        error.add_note("The job failure could not be recorded.")
         except (SQLAlchemyError, ValueError, DocumentLifecycleError, JobClaimLostError):
             error.add_note("The job failure could not be recorded.")
         raise

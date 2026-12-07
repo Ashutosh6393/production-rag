@@ -174,6 +174,49 @@ async def fail_job(session: AsyncSession, *, job_id: UUID, owner: str, error_cod
     )
 
 
+async def retry_unstarted_job(session: AsyncSession, *, job_id: UUID, owner: str) -> IngestionJob | None:
+    """Requeue a live claim only before document processing has started."""
+    if not session.in_transaction():
+        raise ValueError("Open a transaction before retrying a job.")
+    if not isinstance(owner, str) or not owner.strip() or len(owner) > 255:
+        raise ValueError("owner must be a nonblank string of at most 255 characters.")
+
+    queued_version = select(DocumentVersion.id).where(
+        DocumentVersion.id == IngestionJob.document_version_id,
+        DocumentVersion.document_id == IngestionJob.document_id,
+        DocumentVersion.tenant_id == IngestionJob.tenant_id,
+        DocumentVersion.status == DocumentVersionStatus.QUEUED,
+    ).exists()
+    job = await session.scalar(
+        update(IngestionJob)
+        .where(
+            IngestionJob.id == job_id,
+            IngestionJob.status == IngestionJobStatus.RUNNING,
+            IngestionJob.lease_owner == owner,
+            IngestionJob.lease_expires_at > func.clock_timestamp(),
+            IngestionJob.attempt_count < IngestionJob.max_attempts,
+            queued_version,
+        )
+        .values(
+            status=IngestionJobStatus.PENDING,
+            available_at=func.clock_timestamp(),
+            started_at=None,
+            heartbeat_at=None,
+            lease_owner=None,
+            lease_expires_at=None,
+            last_error_code="DOWNLOAD_FAILED",
+            last_error_message=None,
+        )
+        .returning(IngestionJob)
+    )
+    if job is None:
+        return None
+    session.add(OutboxEvent(tenant_id=job.tenant_id, event_type="document.ingestion.requested",
+                            payload={"job_id": str(job.id)}))
+    await session.flush()
+    return job
+
+
 async def settle_expired_job(session: AsyncSession, *, job_id: UUID) -> IngestionJob | None:
     """Settle abandoned work without retrying potentially active index writes."""
     if not session.in_transaction():

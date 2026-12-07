@@ -45,6 +45,7 @@ def setup(monkeypatch, row):
     monkeypatch.setattr("app.workers.processing.claim_job", claim)
     monkeypatch.setattr("app.workers.processing.complete_job", complete)
     monkeypatch.setattr("app.workers.processing.fail_job", fail)
+    monkeypatch.setattr("app.workers.processing.retry_unstarted_job", AsyncMock(return_value=None), raising=False)
     return db, processor, claim, complete, fail
 
 
@@ -96,6 +97,18 @@ def test_processing_failure_records_safe_error_and_propagates(monkeypatch, tmp_p
         asyncio.run(process_job(db, processor, tmp_path, tenant_id=job.tenant_id, job_id=job.id))
     assert fail.await_args.kwargs["error_code"] == "PROCESSING_FAILED"
     complete.assert_not_awaited()
+
+
+def test_processing_failure_does_not_retry_after_processor_started(monkeypatch, tmp_path):
+    job, version = make_row()
+    db, processor, _, _, fail = setup(monkeypatch, (job, version))
+    retry = AsyncMock(return_value=job)
+    monkeypatch.setattr("app.workers.processing.retry_unstarted_job", retry)
+    processor.process_version.side_effect = RuntimeError("processing failed")
+    with pytest.raises(RuntimeError, match="processing failed"):
+        asyncio.run(process_job(db, processor, tmp_path, tenant_id=job.tenant_id, job_id=job.id))
+    retry.assert_not_awaited()
+    fail.assert_awaited_once()
 
 
 def test_expired_claim_does_not_mark_success(monkeypatch, tmp_path):
@@ -244,6 +257,23 @@ def test_s3_download_failure_marks_job_failed(monkeypatch, tmp_path):
     guard.assert_awaited_once()
     assert transition.await_args.kwargs["target_status"].value == "FAILED"
     assert fail.await_args.kwargs["error_code"] == "PROCESSING_FAILED"
+    complete.assert_not_awaited()
+
+
+def test_s3_download_failure_requeues_unstarted_job(monkeypatch, tmp_path):
+    job, version = make_row()
+    version.source_object_key = f"s3://private-documents/{version.source_object_key}"
+    db, processor, claim, complete, fail = setup(monkeypatch, (job, version))
+    storage = Mock()
+    storage.key_from_reference.return_value = "a" * 32 + ".pdf"
+    storage.process_materialized = AsyncMock(side_effect=RuntimeError("private storage details"))
+    retry = AsyncMock(return_value=job)
+    monkeypatch.setattr("app.workers.processing.retry_unstarted_job", retry, raising=False)
+    with pytest.raises(RuntimeError, match="private storage details"):
+        asyncio.run(process_job(db, processor, tmp_path, tenant_id=job.tenant_id, job_id=job.id, s3_storage=storage))
+    assert retry.await_args.kwargs == {"job_id": job.id, "owner": claim.await_args.kwargs["owner"]}
+    processor.process_version.assert_not_awaited()
+    fail.assert_not_awaited()
     complete.assert_not_awaited()
 
 
