@@ -75,6 +75,8 @@ For local files, the worker and API must use the same private upload directory. 
 
 Set `BACKGROUND_PROCESSING_ENABLED=true` in `.env` and restart the API. Uploading a PDF returns HTTP 202 with a job ID and status `QUEUED`. Start the local worker and run `uv run python -m app.workers.dispatch --watch` to send waiting jobs as they arrive. Check `GET /jobs/{job_id}` with the same `X-API-Key` to see the job status. Search the document after the status is `SUCCEEDED`.
 
+The job status includes the number of attempts and the maximum allowed. For a waiting download retry, `retry_at` is the earliest time another attempt may start. Known error codes indicate a failed download, processing failure, or lost worker. Raw error messages are not returned.
+
 This path is experimental. It can use local files or private S3 storage. Interrupted jobs are marked failed by the watching sender. Failures after document processing starts and index cleanup are not retried automatically. The watching sender sends a pending job again if it remains unclaimed for five minutes. This can produce repeated queue messages while a queue is slow; only one worker can claim the job.
 
 The live background test uses the configured OpenAI key and makes paid API calls. Set `TEST_LIVE_OPENAI=1`, `TEST_DATABASE_URL`, and `TEST_REDIS_URL` only for disposable test services, then run `uv run pytest tests/integration/test_live_background.py`. It creates and removes a unique Redis queue and Qdrant collection. To test private storage too, set `TEST_LIVE_S3=1` and the disposable `TEST_S3_*` values; the test removes its own object.

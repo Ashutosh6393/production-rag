@@ -1,5 +1,6 @@
 import asyncio
 import os
+from datetime import timedelta
 from unittest.mock import Mock
 from uuid import UUID, uuid4
 
@@ -7,7 +8,7 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import app.api.app as api_app
@@ -39,6 +40,25 @@ def test_background_upload_saves_job_and_message_together(monkeypatch, tmp_path)
         job_id = response.json()["job_id"]
         status = client.get(f"/jobs/{job_id}", headers={"X-API-Key": "test-local-api-key"})
         assert status.status_code == 200 and status.json()["status"] == "PENDING"
+        assert status.json()["attempt_count"] == 0 and status.json()["max_attempts"] == 3
+        assert status.json()["error_code"] is None and status.json()["retry_at"] is None
+
+        async def set_retry():
+            engine = create_async_engine(url)
+            try:
+                async with engine.begin() as connection:
+                    await connection.execute(update(IngestionJob).where(IngestionJob.id == UUID(job_id)).values(
+                        attempt_count=1, last_error_code="DOWNLOAD_FAILED",
+                        last_error_message="private details", available_at=func.clock_timestamp() + timedelta(seconds=30),
+                    ))
+            finally:
+                await engine.dispose()
+
+        asyncio.run(set_retry())
+        retry = client.get(f"/jobs/{job_id}", headers={"X-API-Key": "test-local-api-key"})
+        assert retry.status_code == 200 and retry.json()["error_code"] == "DOWNLOAD_FAILED"
+        assert retry.json()["attempt_count"] == 1 and retry.json()["retry_at"] is not None
+        assert "private details" not in retry.text
         settings.local_principal_id = uuid4()
         denied = client.get(f"/jobs/{job_id}", headers={"X-API-Key": "test-local-api-key"})
         assert denied.status_code == 404

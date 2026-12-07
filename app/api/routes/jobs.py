@@ -1,5 +1,6 @@
 import hmac
 import logging
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -9,7 +10,15 @@ from sqlalchemy import exists, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import Settings
-from app.db.models import Document, DocumentACL, DocumentACLPrincipalType, DocumentPermission, IngestionJob, Tenant
+from app.db.models import (
+    Document,
+    DocumentACL,
+    DocumentACLPrincipalType,
+    DocumentPermission,
+    IngestionJob,
+    IngestionJobStatus,
+    Tenant,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -20,6 +29,10 @@ class JobStatusResponse(BaseModel):
     document_id: UUID
     version_id: UUID
     status: str
+    attempt_count: int
+    max_attempts: int
+    error_code: str | None
+    retry_at: datetime | None
 
 
 @router.get("/jobs/{job_id}", response_model=JobStatusResponse)
@@ -56,5 +69,11 @@ async def job_status(job_id: UUID, request: Request, x_api_key: Annotated[str, H
         raise HTTPException(status_code=503, detail="Job status is temporarily unavailable.") from None
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
+    retrying = job.status is IngestionJobStatus.PENDING and job.last_error_code == "DOWNLOAD_FAILED"
+    failure = job.status is IngestionJobStatus.FAILED and job.last_error_code in {
+        "DOWNLOAD_FAILED", "PROCESSING_FAILED", "WORKER_LOST",
+    }
     return JobStatusResponse(job_id=job.id, document_id=job.document_id, version_id=job.document_version_id,
-                             status=job.status.value)
+                             status=job.status.value, attempt_count=job.attempt_count, max_attempts=job.max_attempts,
+                             error_code=job.last_error_code if retrying or failure else None,
+                             retry_at=job.available_at if retrying else None)
