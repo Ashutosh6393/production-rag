@@ -12,6 +12,7 @@ wheels/
 # Local env
 .env
 .local/
+.config/auth0/
 
 sample.pdf
 app.zip
