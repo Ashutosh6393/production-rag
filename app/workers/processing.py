@@ -6,10 +6,11 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.db.jobs import claim_job, complete_job, fail_job, renew_job_claim, retry_unstarted_job
+from app.db.jobs import claim_job, complete_job, fail_job, renew_job_claim, retry_preindex_job, retry_unstarted_job
 from app.db.lifecycle import DocumentLifecycleError, DocumentLifecycleService
 from app.db.models import DocumentVersion, DocumentVersionStatus, IngestionJob
 from app.db.session import Database
+from app.ingestion.embeddings.exceptions import EmbeddingProviderError
 from app.ingestion.processing import DocumentProcessingService, JobClaimLostError, _check_claim
 from app.storage.s3 import S3Storage
 
@@ -110,6 +111,8 @@ async def process_job(
                             session, tenant_id=tenant_id, version_id=version_id,
                             target_status=DocumentVersionStatus.FAILED
                         )
+                elif isinstance(error, EmbeddingProviderError) and error.retryable:
+                    retried = await retry_preindex_job(session, job_id=job_id, owner=owner)
                 if retried is None:
                     recorded = await fail_job(session, job_id=job_id, owner=owner, error_code="PROCESSING_FAILED")
                     if recorded is None:

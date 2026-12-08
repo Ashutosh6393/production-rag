@@ -5,6 +5,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
+    Chunk,
     Document,
     DocumentVersion,
     DocumentVersionStatus,
@@ -214,6 +215,38 @@ async def retry_unstarted_job(session: AsyncSession, *, job_id: UUID, owner: str
     session.add(OutboxEvent(tenant_id=job.tenant_id, event_type="document.ingestion.requested",
                             payload={"job_id": str(job.id)}))
     await session.flush()
+    return job
+
+
+async def retry_preindex_job(session: AsyncSession, *, job_id: UUID, owner: str) -> IngestionJob | None:
+    """Retry a failed version only when no chunks were saved or indexed."""
+    if not session.in_transaction():
+        raise ValueError("Open a transaction before retrying a job.")
+    chunks_exist = select(Chunk.id).where(Chunk.document_version_id == DocumentVersion.id).exists()
+    row = (await session.execute(
+        select(IngestionJob, DocumentVersion)
+        .join(DocumentVersion, IngestionJob.document_version_id == DocumentVersion.id)
+        .where(
+            IngestionJob.id == job_id,
+            IngestionJob.status == IngestionJobStatus.RUNNING,
+            IngestionJob.lease_owner == owner,
+            IngestionJob.lease_expires_at > func.clock_timestamp(),
+            IngestionJob.attempt_count < IngestionJob.max_attempts,
+            DocumentVersion.tenant_id == IngestionJob.tenant_id,
+            DocumentVersion.document_id == IngestionJob.document_id,
+            DocumentVersion.status == DocumentVersionStatus.FAILED,
+            ~chunks_exist,
+        ).with_for_update(of=IngestionJob)
+    )).one_or_none()
+    if row is None:
+        return None
+    _, version = row
+    version.status = DocumentVersionStatus.QUEUED
+    await session.flush()
+    job = await retry_unstarted_job(session, job_id=job_id, owner=owner)
+    if job is None:
+        raise ValueError("The job claim expired while retrying.")
+    job.last_error_code = "PROCESSING_FAILED"
     return job
 
 
