@@ -164,6 +164,21 @@ class QdrantVectorStore(VectorStore):
         except Exception as exc:
             raise VectorStoreOperationError("Failed to delete document points") from exc
 
+    def delete_attempt(self, *, tenant_id: str, document_id: str, version_id: str) -> None:
+        """Delete only one tenant-owned search-write attempt."""
+        self._validate_identifier(tenant_id, "tenant_id")
+        self._validate_identifier(document_id, "document_id")
+        self._validate_identifier(version_id, "version_id")
+        client = self._client_manager.get_client()
+        selector = FilterSelector(filter=self._build_document_filter(
+            tenant_id=tenant_id, document_id=document_id, version_id=version_id,
+        ))
+        try:
+            if client.collection_exists(collection_name=self._collection_name):
+                client.delete(collection_name=self._collection_name, points_selector=selector, wait=True)
+        except Exception as exc:
+            raise VectorStoreOperationError("Failed to delete search attempt points") from exc
+
     def _get_document_point_ids(
         self,
         client: QdrantClient,

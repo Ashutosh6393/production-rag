@@ -69,6 +69,8 @@ The image starts the API by default. Publish its port only where you need it, fo
 
 After upgrading to the search-write ID migration, update the API and workers together. Older app versions cannot search documents published with the new IDs. Do not downgrade the migration while those documents are in use.
 
+The watching sender also cleans search data from tracked old attempts. It checks old attempts again every hour, because a delayed write can arrive after cleanup. The attempt records remain in the database. Attempts created before tracking was added are not cleaned automatically.
+
 The message-delivery test also needs `TEST_REDIS_URL` for a disposable Redis service. It creates and deletes its own queue. Run it with `uv run pytest tests/integration/test_outbox_redis.py` after setting both test URLs.
 
 ## Send waiting job messages

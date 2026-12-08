@@ -16,7 +16,12 @@ from app.config import get_settings
 from app.db.jobs import settle_expired_job
 from app.db.models import IngestionJob, IngestionJobStatus
 from app.db.session import Database
+from app.vector_store.exceptions import VectorStoreError
+from app.vector_store.qdrant.client import QdrantClientManager
+from app.vector_store.qdrant.collection import QdrantCollectionManager
+from app.vector_store.qdrant.store import QdrantVectorStore
 from app.workers.outbox import dispatch_one, requeue_stale_message
+from app.workers.search_cleanup import cleanup_pending
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +70,9 @@ async def requeue_pending(session_factory: Any, limit: int = 100) -> int:
     return count
 
 
-async def watch_pending(session_factory: Any, send_task: Any, *, stop: asyncio.Event, interval: float = 2) -> None:
+async def watch_pending(
+    session_factory: Any, send_task: Any, *, stop: asyncio.Event, interval: float = 2, search_store=None,
+) -> None:
     """Keep sending work and retry temporary connection failures."""
     while not stop.is_set():
         try:
@@ -75,18 +82,23 @@ async def watch_pending(session_factory: Any, send_task: Any, *, stop: asyncio.E
         except (BrokerOperationalError, RedisConnectionError, RedisTimeoutError, DatabaseOperationalError,
                 InterfaceError, OSError) as error:
             logger.warning("Message sender connection failed: %s", type(error).__name__)
+        if search_store is not None:
+            try:
+                await cleanup_pending(session_factory, search_store)
+            except (VectorStoreError, DatabaseOperationalError, InterfaceError, OSError) as error:
+                logger.warning("Search cleanup failed: %s", type(error).__name__)
         try:
             await asyncio.wait_for(stop.wait(), timeout=interval)
         except TimeoutError:
             pass
 
 
-async def run_dispatcher(database: Database, broker: Celery, *, watch: bool = False) -> int:
+async def run_dispatcher(database: Database, broker: Celery, *, watch: bool = False, search_store=None) -> int:
     """Send waiting work and close both connections."""
     try:
         send_task = partial(broker.send_task, queue="prod_rag_ingestion")
         if watch:
-            await watch_pending(database.session_factory, send_task, stop=asyncio.Event())
+            await watch_pending(database.session_factory, send_task, stop=asyncio.Event(), search_store=search_store)
             return 0
         return await dispatch_pending(database.session_factory, send_task)
     finally:
@@ -103,10 +115,19 @@ def main() -> None:
     settings = get_settings()
     database = Database(settings)
     broker = Celery("prod_rag", broker=settings.celery_broker_url.get_secret_value())
+    client = None
     try:
-        count = asyncio.run(run_dispatcher(database, broker, watch=args.watch))
+        if args.watch:
+            client = QdrantClientManager(settings)
+            store = QdrantVectorStore(client, QdrantCollectionManager(client, settings), settings)
+        else:
+            store = None
+        count = asyncio.run(run_dispatcher(database, broker, watch=args.watch, search_store=store))
     except KeyboardInterrupt:
         return
+    finally:
+        if client is not None:
+            client.close()
     print(f"Sent {count} saved message(s).")
 
 

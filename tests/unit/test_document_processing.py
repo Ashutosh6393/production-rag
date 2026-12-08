@@ -137,6 +137,8 @@ def _process(service) -> None:
 
 
 def test_processing_saves_chunks_verifies_version_and_publishes_last() -> None:
+    from app.db.models.search_write_attempt import SearchWriteAttempt
+
     ingestion = FakeIngestionService(result=_ingestion_result())
     service, session, lifecycle, indexer, ingestion_factory = _service(ingestion=ingestion)
 
@@ -146,6 +148,7 @@ def test_processing_saves_chunks_verifies_version_and_publishes_last() -> None:
     assert ingestion.sources == [Path("private/1.pdf")]
     assert ingestion.source_names == ["report.pdf"]
     chunks = [item for item in session.added if isinstance(item, Chunk)]
+    assert not any(isinstance(item, SearchWriteAttempt) for item in session.added)
     assert [(chunk.chunk_id, chunk.chunk_index, chunk.page_numbers) for chunk in chunks] == [
         ("chunk-0", 0, [1]),
         ("chunk-1", 1, [2]),
@@ -273,6 +276,32 @@ def test_claimed_attempt_publishes_its_own_search_id() -> None:
     ids = [call.kwargs["version_id"] for call in indexer.index.call_args_list]
     assert ids[0] != ids[1] and all(value != str(VERSION_ID) for value in ids)
     assert str(version.search_write_id) == ids[-1]
+
+
+def test_claimed_attempt_is_recorded_before_search_write() -> None:
+    from unittest.mock import AsyncMock
+
+    from app.db.models.search_write_attempt import SearchWriteAttempt
+
+    service, session, _lifecycle, indexer, _ = _service(ingestion=FakeIngestionService(result=_ingestion_result()))
+    session.scalar = AsyncMock(return_value=object())
+    job_id = uuid4()
+
+    def check_record(*_args, **kwargs):
+        attempts = [item for item in session.added if isinstance(item, SearchWriteAttempt)]
+        assert len(attempts) == 1
+        attempt = attempts[0]
+        assert str(attempt.id) == kwargs["version_id"]
+        assert (attempt.tenant_id, attempt.document_id, attempt.document_version_id) == (TENANT_ID, DOCUMENT_ID, VERSION_ID)
+        assert (attempt.job_id, attempt.owner) == (job_id, "worker")
+        raise RuntimeError("write failed")
+
+    indexer.index.side_effect = check_record
+    with pytest.raises(RuntimeError, match="write failed"):
+        asyncio.run(service.process_version(
+            tenant_id=TENANT_ID, document_id=DOCUMENT_ID, version_id=VERSION_ID,
+            source_path=Path("private/1.pdf"), claim_job_id=job_id, claim_owner="worker",
+        ))
 
 
 def test_lost_claim_does_not_mark_failed_after_processing_error() -> None:

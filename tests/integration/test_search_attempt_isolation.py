@@ -28,5 +28,12 @@ def test_late_write_from_old_attempt_does_not_change_search():
         store.upsert_document(document("old answer"), tenant_id="tenant", document_id="doc", version_id=old_id)
         result = store.search((1.0, 0.0), tenant_id="tenant", document_id="doc", version_id=new_id)
         assert [item.text for item in result] == ["new answer"]
+        store.upsert_document(document("other tenant"), tenant_id="other", document_id="doc", version_id=old_id)
+        store.delete_attempt(tenant_id="tenant", document_id="doc", version_id=old_id)
+        assert store.search((1.0, 0.0), tenant_id="tenant", document_id="doc", version_id=old_id) == []
+        assert [item.text for item in store.search((1.0, 0.0), tenant_id="tenant", document_id="doc",
+                                                   version_id=new_id)] == ["new answer"]
+        assert [item.text for item in store.search((1.0, 0.0), tenant_id="other", document_id="doc",
+                                                   version_id=old_id)] == ["other tenant"]
     finally:
         client.close()

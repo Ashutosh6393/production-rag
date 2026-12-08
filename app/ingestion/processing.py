@@ -11,6 +11,7 @@ from app.db.lifecycle import DocumentLifecycleError, DocumentLifecycleService
 from app.db.models.chunk import Chunk
 from app.db.models.enums import DocumentVersionStatus, IngestionJobStatus
 from app.db.models.ingestion_job import IngestionJob
+from app.db.models.search_write_attempt import SearchWriteAttempt
 from app.db.session import Database
 from app.indexing.service import IndexingService
 from app.ingestion.service import IngestionService
@@ -100,6 +101,11 @@ class DocumentProcessingService:
 
             async with self._database.session_factory.begin() as session:
                 await _check_claim(session, **claim)
+                if claim_job_id is not None:
+                    session.add(SearchWriteAttempt(
+                        id=search_write_id, tenant_id=tenant_id, document_id=document_id,
+                        document_version_id=version_id, job_id=claim_job_id, owner=claim_owner,
+                    ))
                 for item in ingestion.embedded_document.chunks:
                     chunk = item.chunk
                     session.add(

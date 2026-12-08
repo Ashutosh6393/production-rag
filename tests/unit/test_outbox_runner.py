@@ -214,6 +214,26 @@ def test_watch_settles_expired_work_before_sending(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_watch_cleans_old_search_writes_without_blocking_delivery(monkeypatch):
+    from app.vector_store.exceptions import VectorStoreOperationError
+    from app.workers.dispatch import watch_pending
+
+    async def scenario():
+        stop = asyncio.Event()
+        store = Mock()
+        cleanup = AsyncMock(side_effect=VectorStoreOperationError("unavailable"))
+        send = AsyncMock(side_effect=lambda *_args, **_kwargs: stop.set() or 0)
+        monkeypatch.setattr("app.workers.dispatch.settle_pending", AsyncMock(return_value=0))
+        monkeypatch.setattr("app.workers.dispatch.requeue_pending", AsyncMock(return_value=0))
+        monkeypatch.setattr("app.workers.dispatch.dispatch_pending", send)
+        monkeypatch.setattr("app.workers.dispatch.cleanup_pending", cleanup)
+        await asyncio.wait_for(watch_pending(Factory(), Mock(), stop=stop, interval=0.01, search_store=store), timeout=5)
+        assert send.await_count == 1
+        assert cleanup.await_count == 1
+
+    asyncio.run(scenario())
+
+
 def test_requeue_runs_in_bounded_separate_transactions(monkeypatch):
     from app.workers.dispatch import requeue_pending
 

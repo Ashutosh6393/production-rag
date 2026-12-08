@@ -1,9 +1,10 @@
 import asyncio
 import os
+import threading
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import delete, func, select, update
@@ -18,6 +19,7 @@ from app.db.models import (
     IngestionJob,
     IngestionJobStatus,
     OutboxEvent,
+    SearchWriteAttempt,
     Tenant,
 )
 from app.ingestion.embeddings.exceptions import EmbeddingAuthenticationError, EmbeddingUnavailableError
@@ -126,11 +128,79 @@ def test_only_temporary_preindex_failures_retry(tmp_path):
             async with factory.begin() as session:
                 version = await session.get(DocumentVersion, version_id)
                 assert str(version.search_write_id) == write_ids[1]
+                recorded = (await session.scalars(select(SearchWriteAttempt).where(
+                    SearchWriteAttempt.document_version_id == version_id))).all()
+                assert {str(attempt.id) for attempt in recorded} == set(write_ids)
+            from app.workers.search_cleanup import cleanup_one
+
+            store = Mock()
+            started, release = threading.Event(), threading.Event()
+            def wait_for_release(**_kwargs):
+                started.set()
+                assert release.wait(timeout=10)
+            store.delete_attempt.side_effect = wait_for_release
+            active_tenant, active_version, active_job = await make_job()
+            async with factory.begin() as session:
+                active = await claim_job(session, job_id=active_job, owner="active", lease=timedelta(minutes=2))
+                session.add(SearchWriteAttempt(id=uuid4(), tenant_id=active_tenant, document_id=active.document_id,
+                    document_version_id=active_version, job_id=active_job, owner="active"))
+            first_cleanup = asyncio.create_task(cleanup_one(factory, store))
+            assert await asyncio.to_thread(started.wait, 10)
+            assert not await cleanup_one(factory, store)
+            release.set()
+            assert await first_cleanup
+            store.delete_attempt.side_effect = None
+            assert store.delete_attempt.call_args.kwargs == {
+                "tenant_id": str(tenant_id), "document_id": str(recorded[0].document_id), "version_id": write_ids[0],
+            }
+            assert not await cleanup_one(factory, store)
+            async with factory.begin() as session:
+                await session.execute(update(SearchWriteAttempt).where(SearchWriteAttempt.id == UUID(write_ids[0])).values(
+                    next_cleanup_at=func.clock_timestamp()))
+            store.delete_attempt.side_effect = VectorStoreOperationError("unavailable")
+            with pytest.raises(VectorStoreOperationError):
+                await cleanup_one(factory, store)
+            store.delete_attempt.side_effect = None
+            assert await cleanup_one(factory, store)
+            assert store.delete_attempt.call_count == 3
+            from qdrant_client import QdrantClient
+
+            from app.config import Settings
+            from app.ingestion.chunking.schemas import DocumentChunk
+            from app.ingestion.embeddings.schemas import EmbeddedChunk, EmbeddedDocument
+            from app.vector_store.qdrant.collection import QdrantCollectionManager
+            from app.vector_store.qdrant.store import QdrantVectorStore
+
+            client = QdrantClient(":memory:")
+            manager = Mock()
+            manager.get_client.return_value = client
+            settings = Settings(_env_file=None)
+            actual_store = QdrantVectorStore(manager, QdrantCollectionManager(manager, settings), settings)
+            vector = EmbeddedDocument(model_name="test", chunks=(EmbeddedChunk(
+                chunk=DocumentChunk(chunk_id="c", chunk_index=0, text="test", source_name="a.pdf",
+                                    page_numbers=(1,), metadata={"source_format": "pdf"}), vector=(1.0, 0.0)),))
+            try:
+                for write_id in write_ids:
+                    actual_store.upsert_document(vector, tenant_id=str(tenant_id), document_id=str(recorded[0].document_id),
+                                                 version_id=write_id)
+                for _ in range(2):
+                    async with factory.begin() as session:
+                        await session.execute(update(SearchWriteAttempt).where(
+                            SearchWriteAttempt.id == UUID(write_ids[0])).values(next_cleanup_at=func.clock_timestamp()))
+                    assert await cleanup_one(factory, actual_store)
+                    assert actual_store.search((1.0, 0.0), tenant_id=str(tenant_id),
+                                               document_id=str(recorded[0].document_id), version_id=write_ids[0]) == []
+                    assert actual_store.search((1.0, 0.0), tenant_id=str(tenant_id),
+                                               document_id=str(recorded[0].document_id), version_id=write_ids[1])
+                    actual_store.upsert_document(vector, tenant_id=str(tenant_id),
+                                                 document_id=str(recorded[0].document_id), version_id=write_ids[0])
+            finally:
+                client.close()
         finally:
             async with factory.begin() as session:
                 await session.execute(update(Document).where(Document.tenant_id.in_(tenant_ids)).values(
                     published_version_id=None))
-                for model in (OutboxEvent, IngestionJob, Chunk, DocumentVersion, Document, Tenant):
+                for model in (OutboxEvent, SearchWriteAttempt, IngestionJob, Chunk, DocumentVersion, Document, Tenant):
                     column = model.id if model is Tenant else model.tenant_id
                     await session.execute(delete(model).where(column.in_(tenant_ids)))
             await engine.dispose()
