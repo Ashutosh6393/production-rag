@@ -22,6 +22,7 @@ from app.db.models import (
 )
 from app.ingestion.embeddings.exceptions import EmbeddingAuthenticationError, EmbeddingUnavailableError
 from app.ingestion.processing import DocumentProcessingService
+from app.vector_store.exceptions import VectorStoreOperationError
 from app.workers.processing import process_job
 
 
@@ -82,13 +83,53 @@ def test_only_temporary_preindex_failures_retry(tmp_path):
                 version.status = DocumentVersionStatus.FAILED
                 await session.flush()
                 assert await retry_preindex_job(session, job_id=job_id, owner="other") is None
+                assert await retry_preindex_job(session, job_id=job_id, owner="other", allow_saved_chunks=True) is None
                 session.add(Chunk(tenant_id=tenant_id, document_id=job.document_id, document_version_id=version_id,
                                   chunk_id="saved", chunk_index=0, text="text", source_name="test.pdf",
                                   page_numbers=[], metadata_payload={}))
                 await session.flush()
                 assert await retry_preindex_job(session, job_id=job_id, owner="owner") is None
+            tenant_id, version_id, job_id = await make_job()
+            chunk = SimpleNamespace(chunk_id="ready", chunk_index=0, text="text", source_name="test.pdf",
+                                    page_numbers=[], metadata={})
+            ingestion = Mock()
+            ingestion.process.return_value = SimpleNamespace(
+                embedded_document=SimpleNamespace(chunks=[SimpleNamespace(chunk=chunk)]))
+            indexing = Mock()
+            processor = DocumentProcessingService(database=database, ingestion_factory=lambda: ingestion,
+                                                  indexing_service=indexing)
+            assert await process_job(database, processor, tmp_path, tenant_id=tenant_id, job_id=job_id)
+            async with factory.begin() as session:
+                version = await session.get(DocumentVersion, version_id)
+                assert version.status is DocumentVersionStatus.READY
+                assert version.search_write_id is not None and version.search_write_id != version_id
+                assert indexing.index.call_args.kwargs["version_id"] == str(version.search_write_id)
+            tenant_id, version_id, job_id = await make_job()
+            indexing = Mock()
+            indexing.index.side_effect = [VectorStoreOperationError("write failed"), None]
+            processor = DocumentProcessingService(database=database, ingestion_factory=lambda: ingestion,
+                                                  indexing_service=indexing)
+            with pytest.raises(VectorStoreOperationError):
+                await process_job(database, processor, tmp_path, tenant_id=tenant_id, job_id=job_id)
+            async with factory.begin() as session:
+                job = await session.get(IngestionJob, job_id)
+                version = await session.get(DocumentVersion, version_id)
+                assert job.status is IngestionJobStatus.PENDING
+                assert version.status is DocumentVersionStatus.QUEUED
+                assert await session.scalar(select(func.count()).select_from(Chunk).where(
+                    Chunk.document_version_id == version_id)) == 0
+                await session.execute(update(IngestionJob).where(IngestionJob.id == job_id).values(
+                    available_at=func.clock_timestamp()))
+            assert await process_job(database, processor, tmp_path, tenant_id=tenant_id, job_id=job_id)
+            write_ids = [call.kwargs["version_id"] for call in indexing.index.call_args_list]
+            assert write_ids[0] != write_ids[1]
+            async with factory.begin() as session:
+                version = await session.get(DocumentVersion, version_id)
+                assert str(version.search_write_id) == write_ids[1]
         finally:
             async with factory.begin() as session:
+                await session.execute(update(Document).where(Document.tenant_id.in_(tenant_ids)).values(
+                    published_version_id=None))
                 for model in (OutboxEvent, IngestionJob, Chunk, DocumentVersion, Document, Tenant):
                     column = model.id if model is Tenant else model.tenant_id
                     await session.execute(delete(model).where(column.in_(tenant_ids)))

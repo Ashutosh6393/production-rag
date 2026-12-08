@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Callable
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -78,6 +78,7 @@ class DocumentProcessingService:
         ):
             raise ValueError("Invalid job claim.")
         lifecycle = self._lifecycle_service
+        search_write_id = uuid4() if claim_job_id is not None else version_id
         claim = {"tenant_id": tenant_id, "document_id": document_id, "version_id": version_id,
                  "job_id": claim_job_id, "owner": claim_owner}
         try:
@@ -127,17 +128,19 @@ class DocumentProcessingService:
                 ingestion.embedded_document,
                 tenant_id=str(tenant_id),
                 document_id=str(document_id),
-                version_id=str(version_id),
+                version_id=str(search_write_id),
             )
 
             async with self._database.session_factory.begin() as session:
                 await _check_claim(session, **claim)
-                await lifecycle.transition_version(
+                version = await lifecycle.transition_version(
                     session,
                     tenant_id=tenant_id,
                     version_id=version_id,
                     target_status=DocumentVersionStatus.READY,
                 )
+                if claim_job_id is not None:
+                    version.search_write_id = search_write_id
                 await lifecycle.publish_version(
                     session,
                     tenant_id=tenant_id,

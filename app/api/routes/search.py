@@ -115,7 +115,7 @@ async def search_document(
             body.query,
             tenant_id=str(version.tenant_id),
             document_id=str(version.document_id),
-            version_id=str(version.id),
+            version_id=str(version.search_write_id or version.id),
             limit=body.limit,
         )
         result = await asyncio.to_thread(answer_service.answer, body.query, evidence)

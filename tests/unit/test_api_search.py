@@ -142,6 +142,21 @@ def test_search_uses_authorized_published_version_and_returns_citations(monkeypa
     client.close.assert_called_once()
 
 
+def test_search_uses_published_attempt_id(monkeypatch) -> None:
+    version = DocumentVersion(tenant_id=UUID(int=10), document_id=UUID(int=20), version_number=1,
+                              status=DocumentVersionStatus.READY)
+    version.id = UUID(int=30)
+    version.search_write_id = UUID(int=40)
+    http, _, retrieval, answer, _ = make_client(monkeypatch, version)
+    retrieval.retrieve.return_value = []
+    answer.answer.return_value = SimpleNamespace(answer=None, citations=[])
+    response = http.post("/search", headers={"X-API-Key": "test-local-api-key"},
+                         json={"document_id": str(version.document_id), "query": "hello"})
+    assert response.status_code == 200
+    assert response.json()["version_id"] == str(version.id)
+    assert retrieval.retrieve.call_args.kwargs["version_id"] == str(version.search_write_id)
+
+
 def test_search_returns_no_answer_when_evidence_does_not_support_query(monkeypatch) -> None:
     version = DocumentVersion(
         tenant_id=UUID(int=10),

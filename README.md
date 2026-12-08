@@ -67,6 +67,8 @@ Run `docker build -t prod-rag:local .` to build the API and worker image. The im
 
 The image starts the API by default. Publish its port only where you need it, for example `-p 127.0.0.1:8000:8000`. Run migrations separately with `alembic upgrade head` before starting the API or worker. Use `celery -A app.workers.tasks:celery_app worker -P solo -Q prod_rag_ingestion` for a worker, and `python -m app.workers.dispatch --watch` for the sender. Supply the same settings and shared upload storage to all three. Mount language data separately if scanned-PDF recognition is enabled.
 
+After upgrading to the search-write ID migration, update the API and workers together. Older app versions cannot search documents published with the new IDs. Do not downgrade the migration while those documents are in use.
+
 The message-delivery test also needs `TEST_REDIS_URL` for a disposable Redis service. It creates and deletes its own queue. Run it with `uv run pytest tests/integration/test_outbox_redis.py` after setting both test URLs.
 
 ## Send waiting job messages

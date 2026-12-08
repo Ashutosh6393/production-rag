@@ -49,6 +49,7 @@ class DocumentVersion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     tenant_id: Mapped[UUID] = mapped_column(nullable=False)
     document_id: Mapped[UUID] = mapped_column(nullable=False)
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    search_write_id: Mapped[UUID | None] = mapped_column(nullable=True)
     status: Mapped[DocumentVersionStatus] = mapped_column(
         Enum(
             DocumentVersionStatus,

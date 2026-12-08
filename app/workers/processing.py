@@ -13,6 +13,7 @@ from app.db.session import Database
 from app.ingestion.embeddings.exceptions import EmbeddingProviderError
 from app.ingestion.processing import DocumentProcessingService, JobClaimLostError, _check_claim
 from app.storage.s3 import S3Storage
+from app.vector_store.exceptions import VectorStoreError, VectorStoreOperationError
 
 _LEASE = timedelta(hours=1)
 _RENEW_INTERVAL_SECONDS = 20 * 60
@@ -113,6 +114,10 @@ async def process_job(
                         )
                 elif isinstance(error, EmbeddingProviderError) and error.retryable:
                     retried = await retry_preindex_job(session, job_id=job_id, owner=owner)
+                elif isinstance(error, VectorStoreOperationError) or (
+                    isinstance(error, VectorStoreError) and error.retryable
+                ):
+                    retried = await retry_preindex_job(session, job_id=job_id, owner=owner, allow_saved_chunks=True)
                 if retried is None:
                     recorded = await fail_job(session, job_id=job_id, owner=owner, error_code="PROCESSING_FAILED")
                     if recorded is None:

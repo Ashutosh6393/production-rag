@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -53,6 +54,7 @@ class FakeLifecycle:
 
     async def transition_version(self, _session, *, target_status, **_kwargs):
         self.transitions.append(target_status)
+        return SimpleNamespace(search_write_id=None)
 
     async def publish_version(self, _session, **kwargs):
         self.published.append(kwargs)
@@ -254,6 +256,23 @@ def test_live_claim_allows_publication() -> None:
     ))
     assert len(lifecycle.published) == 1
     assert session.scalar.await_count == 3
+
+
+def test_claimed_attempt_publishes_its_own_search_id() -> None:
+    from unittest.mock import AsyncMock
+
+    service, session, lifecycle, indexer, _ = _service(ingestion=FakeIngestionService(result=_ingestion_result()))
+    version = SimpleNamespace(search_write_id=None)
+    lifecycle.transition_version = AsyncMock(return_value=version)
+    session.scalar = AsyncMock(return_value=object())
+    for _ in range(2):
+        asyncio.run(service.process_version(
+            tenant_id=TENANT_ID, document_id=DOCUMENT_ID, version_id=VERSION_ID,
+            source_path=Path("private/1.pdf"), claim_job_id=uuid4(), claim_owner="worker",
+        ))
+    ids = [call.kwargs["version_id"] for call in indexer.index.call_args_list]
+    assert ids[0] != ids[1] and all(value != str(VERSION_ID) for value in ids)
+    assert str(version.search_write_id) == ids[-1]
 
 
 def test_lost_claim_does_not_mark_failed_after_processing_error() -> None:

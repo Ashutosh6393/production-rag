@@ -1,7 +1,7 @@
 from datetime import timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
@@ -218,14 +218,17 @@ async def retry_unstarted_job(session: AsyncSession, *, job_id: UUID, owner: str
     return job
 
 
-async def retry_preindex_job(session: AsyncSession, *, job_id: UUID, owner: str) -> IngestionJob | None:
-    """Retry a failed version only when no chunks were saved or indexed."""
+async def retry_preindex_job(
+    session: AsyncSession, *, job_id: UUID, owner: str, allow_saved_chunks: bool = False,
+) -> IngestionJob | None:
+    """Retry a failed version, optionally clearing chunks after an isolated write."""
     if not session.in_transaction():
         raise ValueError("Open a transaction before retrying a job.")
     chunks_exist = select(Chunk.id).where(Chunk.document_version_id == DocumentVersion.id).exists()
     row = (await session.execute(
         select(IngestionJob, DocumentVersion)
         .join(DocumentVersion, IngestionJob.document_version_id == DocumentVersion.id)
+        .join(Document, Document.id == DocumentVersion.document_id)
         .where(
             IngestionJob.id == job_id,
             IngestionJob.status == IngestionJobStatus.RUNNING,
@@ -235,12 +238,20 @@ async def retry_preindex_job(session: AsyncSession, *, job_id: UUID, owner: str)
             DocumentVersion.tenant_id == IngestionJob.tenant_id,
             DocumentVersion.document_id == IngestionJob.document_id,
             DocumentVersion.status == DocumentVersionStatus.FAILED,
-            ~chunks_exist,
+            Document.published_version_id.is_distinct_from(DocumentVersion.id),
+            Document.tenant_id == DocumentVersion.tenant_id,
+            *([] if allow_saved_chunks else [~chunks_exist]),
         ).with_for_update(of=IngestionJob)
     )).one_or_none()
     if row is None:
         return None
     _, version = row
+    if allow_saved_chunks:
+        await session.execute(delete(Chunk).where(
+            Chunk.tenant_id == version.tenant_id,
+            Chunk.document_id == version.document_id,
+            Chunk.document_version_id == version.id,
+        ))
     version.status = DocumentVersionStatus.QUEUED
     await session.flush()
     job = await retry_unstarted_job(session, job_id=job_id, owner=owner)
