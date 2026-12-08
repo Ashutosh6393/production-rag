@@ -278,13 +278,13 @@ def test_claim_check_rejects_wrong_owner_and_expired_claim(database_url):
     asyncio.run(check())
 
 
-def test_expired_worker_is_settled_without_retry(database_url):
+def test_expired_worker_is_requeued_with_old_claim_rejected(database_url):
     from datetime import timedelta
 
     from sqlalchemy import update
 
     from app.db.jobs import claim_job, settle_expired_job
-    from app.db.models import IngestionJobStatus
+    from app.db.models import Chunk, IngestionJobStatus
     from app.ingestion.processing import JobClaimLostError, _check_claim
 
     async def check():
@@ -311,15 +311,24 @@ def test_expired_worker_is_settled_without_retry(database_url):
                 await session.execute(update(DocumentVersion).where(DocumentVersion.id == version_id).values(
                     status=DocumentVersionStatus.PROCESSING
                 ))
+                session.add(Chunk(tenant_id=tenant_id, document_id=document_id, document_version_id=version_id,
+                                  chunk_id="old", chunk_index=0, text="old", source_name="example.pdf",
+                                  page_numbers=[1], metadata_payload={}))
                 await session.execute(update(IngestionJob).where(IngestionJob.id == job_id).values(
                     lease_expires_at=func.clock_timestamp() - timedelta(seconds=1)
                 ))
             async with factory.begin() as session:
                 recovered = await settle_expired_job(session, job_id=job_id)
-                assert recovered.status is IngestionJobStatus.FAILED
+                assert recovered.status is IngestionJobStatus.PENDING
                 assert recovered.last_error_code == "WORKER_LOST"
                 version = await session.get(DocumentVersion, version_id)
-                assert version.status is DocumentVersionStatus.FAILED
+                assert version.status is DocumentVersionStatus.QUEUED
+                assert await session.scalar(select(func.count()).select_from(Chunk).where(
+                    Chunk.document_version_id == version_id)) == 0
+                assert await session.scalar(select(func.count()).select_from(OutboxEvent).where(
+                    OutboxEvent.tenant_id == tenant_id)) == 2
+                await session.refresh(recovered, ["available_at"])
+                assert recovered.available_at > await session.scalar(select(func.clock_timestamp()))
                 with pytest.raises(JobClaimLostError):
                     await _check_claim(session, tenant_id=tenant_id, document_id=document_id, version_id=version_id,
                                        job_id=job_id, owner="old")
@@ -369,15 +378,15 @@ def test_watching_sender_settles_expired_job(database_url):
 
             watcher = asyncio.create_task(watch_pending(factory, Mock(), stop=stop, interval=0.05))
 
-            async def wait_for_failure():
+            async def wait_for_retry():
                 while True:
                     async with factory() as session:
                         job = await session.get(IngestionJob, job_id)
-                        if job.status is IngestionJobStatus.FAILED:
+                        if job.status is IngestionJobStatus.PENDING and job.last_error_code == "WORKER_LOST":
                             return job
                     await asyncio.sleep(0.05)
 
-            job = await asyncio.wait_for(wait_for_failure(), timeout=60)
+            job = await asyncio.wait_for(wait_for_retry(), timeout=60)
             assert job.last_error_code == "WORKER_LOST"
         finally:
             stop.set()

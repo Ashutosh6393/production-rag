@@ -262,7 +262,7 @@ async def retry_preindex_job(
 
 
 async def settle_expired_job(session: AsyncSession, *, job_id: UUID) -> IngestionJob | None:
-    """Settle abandoned work without retrying potentially active index writes."""
+    """Settle abandoned work, retrying isolated attempts when possible."""
     if not session.in_transaction():
         raise ValueError("Open a transaction before settling a job.")
     result = await session.execute(
@@ -284,6 +284,32 @@ async def settle_expired_job(session: AsyncSession, *, job_id: UUID) -> Ingestio
         job.status = IngestionJobStatus.SUCCEEDED
     elif version.status is DocumentVersionStatus.CANCELLED:
         job.status = IngestionJobStatus.CANCELLED
+    elif (
+        job.attempt_count is not None and job.max_attempts is not None
+        and job.attempt_count < job.max_attempts
+        and version.status in {DocumentVersionStatus.QUEUED, DocumentVersionStatus.PROCESSING,
+                               DocumentVersionStatus.INDEXING, DocumentVersionStatus.FAILED}
+        and document.published_version_id != version.id and document.archived_at is None
+    ):
+        await session.execute(delete(Chunk).where(
+            Chunk.tenant_id == job.tenant_id,
+            Chunk.document_id == job.document_id,
+            Chunk.document_version_id == version.id,
+        ))
+        version.status = DocumentVersionStatus.QUEUED
+        job.status = IngestionJobStatus.PENDING
+        job.available_at = func.clock_timestamp() + func.make_interval(0, 0, 0, 0, 0, 0, job.attempt_count * 30)
+        job.started_at = None
+        job.heartbeat_at = None
+        job.completed_at = None
+        job.last_error_code = "WORKER_LOST"
+        job.last_error_message = None
+        job.lease_owner = None
+        job.lease_expires_at = None
+        session.add(OutboxEvent(tenant_id=job.tenant_id, event_type="document.ingestion.requested",
+                                payload={"job_id": str(job.id)}))
+        await session.flush()
+        return job
     else:
         if version.status not in {DocumentVersionStatus.READY, DocumentVersionStatus.FAILED}:
             version.status = DocumentVersionStatus.FAILED

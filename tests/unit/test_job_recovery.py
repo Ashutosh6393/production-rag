@@ -14,6 +14,7 @@ class Session:
         result = Mock()
         result.one_or_none.return_value = row
         self.execute = AsyncMock(return_value=result)
+        self.add = Mock()
         self.flush = AsyncMock()
         self.commit = AsyncMock()
 
@@ -24,7 +25,7 @@ class Session:
 def make_row(status, *, published=False):
     tenant_id, document_id, version_id, job_id = uuid4(), uuid4(), uuid4(), uuid4()
     job = IngestionJob(id=job_id, tenant_id=tenant_id, document_id=document_id, document_version_id=version_id,
-                       status=IngestionJobStatus.RUNNING, lease_owner="old")
+                       status=IngestionJobStatus.RUNNING, lease_owner="old", attempt_count=3, max_attempts=3)
     version = DocumentVersion(id=version_id, tenant_id=tenant_id, document_id=document_id, status=status)
     document = Document(id=document_id, tenant_id=tenant_id, published_version_id=version_id if published else None)
     return job, version, document
@@ -72,3 +73,16 @@ def test_recovery_preserves_cancellation():
     asyncio.run(settle_expired_job(Session((job, version, doc)), job_id=job.id))
     assert job.status is IngestionJobStatus.CANCELLED
     assert version.status is DocumentVersionStatus.CANCELLED
+
+
+def test_recovery_requeues_unfinished_job_with_attempts_left():
+    job, version, doc = make_row(DocumentVersionStatus.INDEXING)
+    job.attempt_count = 1
+    job.max_attempts = 3
+    session = Session((job, version, doc))
+    asyncio.run(settle_expired_job(session, job_id=job.id))
+    assert job.status is IngestionJobStatus.PENDING
+    assert version.status is DocumentVersionStatus.QUEUED
+    assert job.lease_owner is None and job.lease_expires_at is None
+    assert job.last_error_code == "WORKER_LOST"
+    assert session.add.call_count == 1
