@@ -61,6 +61,12 @@ Without `TEST_DATABASE_URL`, these tests are skipped. Unit tests do not require 
 
 GitHub runs the code check and tests on pushes and pull requests. Its test database and Redis service are temporary. Live OpenAI and private S3 tests are separate and require their own test settings.
 
+## Build the app image
+
+Run `docker build -t prod-rag:local .` to build the API and worker image. The image runs as a non-root user. Set the required settings through the container environment. Database, Redis, and Qdrant addresses must be reachable from inside the container; `localhost` inside a container refers to that container.
+
+The image starts the API by default. Publish its port only where you need it, for example `-p 127.0.0.1:8000:8000`. Run migrations separately with `alembic upgrade head` before starting the API or worker. Use `celery -A app.workers.tasks:celery_app worker -P solo -Q prod_rag_ingestion` for a worker, and `python -m app.workers.dispatch --watch` for the sender. Supply the same settings and shared upload storage to all three. Mount language data separately if scanned-PDF recognition is enabled.
+
 The message-delivery test also needs `TEST_REDIS_URL` for a disposable Redis service. It creates and deletes its own queue. Run it with `uv run pytest tests/integration/test_outbox_redis.py` after setting both test URLs.
 
 ## Send waiting job messages
