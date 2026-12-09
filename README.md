@@ -41,7 +41,22 @@ Send `POST /search` with the returned `document_id`, a question, and the same `X
 }
 ```
 
-The local caller can search PDFs uploaded with the same local API key. This prototype does not yet have separate user accounts or document-sharing controls.
+The local caller can search PDFs uploaded with the same local API key. Managed sign-in also supports separate users and document sharing.
+
+## Managed sign-in
+
+Auth0 mode uses an API access token for each user. Create an Auth0 API with RS256 signing and a `rag:access` permission. Configure `AUTH_MODE=auth0`, `APP_ENVIRONMENT=production`, `AUTH0_DOMAIN`, `AUTH0_AUDIENCE`, `AUTH0_CLIENT_ID`, and `AUTH0_REQUIRED_SCOPE=rag:access`. Remove `LOCAL_API_KEY` in this mode. The API audience must differ from the application client ID. Protect deployed traffic with HTTPS.
+
+Before changing modes, stop API and worker writers and back up the database. Run the first command below to preview setup. Repeat with `--apply` only after checking the result. Use the exact Auth0 issuer and user ID; the default workspace slug is `local`.
+
+```powershell
+uv run python -m app.api.bootstrap --issuer 'https://YOUR_DOMAIN/' --subject 'auth0|USER_ID'
+uv run python -m app.api.bootstrap --issuer 'https://YOUR_DOMAIN/' --subject 'auth0|USER_ID' --apply
+```
+
+The setup moves local user document permissions to that admin. It leaves other workspaces and group permissions alone. It refuses to add a new first admin when one already exists. Run database migrations before setup.
+
+Request an Auth0 API access token with `openid email rag:access` scopes. Send it as `Authorization: Bearer <token>`. Use `GET /me` to find workspace IDs, then send `X-Workspace-ID` with workspace requests. The API provides invitation, member, and document access routes in `/docs`. Invitations are one-use secrets; share them privately with the intended person. The accepting user's Auth0 email must be verified. This project does not provide a sign-in screen or send invitation emails.
 
 ## Check a document
 

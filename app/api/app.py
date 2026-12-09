@@ -9,10 +9,12 @@ from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.auth import Auth0TokenVerifier
 from app.api.routes.documents import require_local_api_key
 from app.api.routes.documents import router as documents_router
 from app.api.routes.jobs import router as jobs_router
 from app.api.routes.search import router as search_router
+from app.api.routes.users import router as users_router
 from app.config import get_settings
 from app.db.session import Database
 from app.indexing.service import IndexingService
@@ -25,16 +27,18 @@ from app.vector_store.qdrant.collection import QdrantCollectionManager
 from app.vector_store.qdrant.store import QdrantVectorStore
 
 
-def validate_auth_startup(settings) -> None:
+def validate_auth_startup(settings) -> Auth0TokenVerifier | None:
     if settings.auth_mode == "auth0":
-        raise RuntimeError("Auth0 mode is not yet available for API routes.")
+        return Auth0TokenVerifier(issuer=f"https://{settings.auth0_domain}/", audience=settings.auth0_audience,
+                                  required_scope=settings.auth0_required_scope)
     require_local_api_key(settings)
+    return None
 
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    validate_auth_startup(settings)
+    verifier = validate_auth_startup(settings)
     database = Database(settings)
     qdrant = None
     storage = None
@@ -63,6 +67,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         raise
 
     application.state.database = database
+    application.state.auth0_verifier = verifier
     application.state.qdrant = qdrant
     application.state.settings = settings
     application.state.document_processor = processor
@@ -85,6 +90,7 @@ app = FastAPI(title="prod-rag", lifespan=lifespan)
 app.include_router(documents_router)
 app.include_router(jobs_router)
 app.include_router(search_router)
+app.include_router(users_router)
 
 
 @app.get("/health")

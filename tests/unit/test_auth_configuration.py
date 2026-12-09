@@ -27,11 +27,14 @@ def test_auth0_mode_requires_safe_complete_configuration():
             Settings(_env_file=None, **(values | changed))
 
 
-def test_unfinished_auth0_route_wiring_fails_closed():
-    from app.api.app import validate_auth_startup
+def test_auth0_route_wiring_uses_the_configured_verifier():
+    from app.api.app import app, validate_auth_startup
 
     settings = Settings(_env_file=None, auth_mode="auth0", app_environment="production",
                         auth0_domain="example.us.auth0.com", auth0_audience="https://api.example/",
                         auth0_client_id="client-123", auth0_required_scope="rag:access")
-    with pytest.raises(RuntimeError, match="not yet available"):
-        validate_auth_startup(settings)
+    verifier = validate_auth_startup(settings)
+    assert verifier.issuer == "https://example.us.auth0.com/"
+    assert verifier.audience == "https://api.example/"
+    assert verifier.required_scope == "rag:access"
+    assert "/me" in app.openapi()["paths"]
