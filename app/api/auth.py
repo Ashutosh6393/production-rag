@@ -1,6 +1,9 @@
+import asyncio
+import json
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+import httpx
 import jwt
 from jwt import PyJWKClient
 from jwt.exceptions import InvalidTokenError, PyJWKClientConnectionError, PyJWKClientError
@@ -12,6 +15,14 @@ class InvalidAccessToken(ValueError):
 
 class TokenKeysUnavailable(RuntimeError):
     """The trusted signing keys cannot be obtained."""
+
+
+class InvalidUserInfo(ValueError):
+    """The identity service did not provide a matching verified email."""
+
+
+class UserInfoUnavailable(RuntimeError):
+    """The identity service cannot provide user information."""
 
 
 @dataclass(frozen=True)
@@ -59,3 +70,38 @@ class Auth0TokenVerifier:
                 or not isinstance(scope, str) or self.required_scope not in scope.split()):
             raise InvalidAccessToken("Invalid access token.")
         return VerifiedIdentity(issuer=self.issuer, subject=subject)
+
+
+async def get_verified_email(
+    token: str, *, verifier: Auth0TokenVerifier, client: httpx.AsyncClient,
+) -> tuple[VerifiedIdentity, str]:
+    """Verify a token and retrieve its matching verified email from Auth0."""
+    identity = await asyncio.to_thread(verifier.verify, token)
+    if identity.issuer != verifier.issuer:
+        raise InvalidUserInfo("Invalid user information.")
+    body = bytearray()
+    try:
+        async with client.stream("GET", verifier.issuer + "userinfo", headers={"Authorization": f"Bearer {token}"},
+                                 timeout=5, follow_redirects=False) as response:
+            if response.status_code != 200:
+                raise UserInfoUnavailable("Sign-in is temporarily unavailable.")
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > 65536:
+                    raise InvalidUserInfo("Invalid user information.")
+    except httpx.HTTPError:
+        raise UserInfoUnavailable("Sign-in is temporarily unavailable.") from None
+    try:
+        data = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        raise InvalidUserInfo("Invalid user information.") from None
+    if not isinstance(data, dict) or data.get("sub") != identity.subject or data.get("email_verified") is not True:
+        raise InvalidUserInfo("Invalid user information.")
+    email = data.get("email")
+    if (not isinstance(email, str) or not email or len(email) > 320 or email != email.strip()
+            or email.count("@") != 1 or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in email)):
+        raise InvalidUserInfo("Invalid user information.")
+    local, domain = email.split("@")
+    if not local or not domain:
+        raise InvalidUserInfo("Invalid user information.")
+    return identity, email
