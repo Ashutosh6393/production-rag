@@ -13,6 +13,8 @@ from pydantic import BaseModel
 from sqlalchemy import exists, select
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.access import active_membership, readable_documents
+from app.api.identity import verified_workspace
 from app.config import Settings
 from app.db.jobs import enqueue_document
 from app.db.lifecycle import DocumentLifecycleError, DocumentLifecycleService
@@ -85,9 +87,13 @@ async def list_documents(
     after: UUID | None = None,
 ) -> DocumentListResponse:
     settings: Settings = request.app.state.settings
-    if not hmac.compare_digest(x_api_key.encode("utf-8"), require_local_api_key(settings).encode("utf-8")):
-        raise HTTPException(status_code=401, detail="Invalid API key.")
-    statement = _readable_documents(settings)
+    if settings.auth_mode == "auth0":
+        context = await verified_workspace(request)
+        statement = readable_documents(tenant_id=context.tenant_id, user_id=context.user_id)
+    else:
+        if not hmac.compare_digest(x_api_key.encode("utf-8"), require_local_api_key(settings).encode("utf-8")):
+            raise HTTPException(status_code=401, detail="Invalid API key.")
+        statement = _readable_documents(settings)
     if after is not None:
         statement = statement.where(Document.id > after)
     try:
@@ -109,11 +115,15 @@ async def document_status(
     document_id: UUID, request: Request, x_api_key: str = Header(default="")
 ) -> DocumentStatusResponse:
     settings: Settings = request.app.state.settings
-    expected_key = require_local_api_key(settings)
-    if not hmac.compare_digest(x_api_key.encode("utf-8"), expected_key.encode("utf-8")):
-        raise HTTPException(status_code=401, detail="Invalid API key.")
-
-    statement = _readable_documents(settings).where(Document.id == document_id)
+    if settings.auth_mode == "auth0":
+        context = await verified_workspace(request)
+        statement = readable_documents(tenant_id=context.tenant_id, user_id=context.user_id)
+    else:
+        expected_key = require_local_api_key(settings)
+        if not hmac.compare_digest(x_api_key.encode("utf-8"), expected_key.encode("utf-8")):
+            raise HTTPException(status_code=401, detail="Invalid API key.")
+        statement = _readable_documents(settings)
+    statement = statement.where(Document.id == document_id)
     try:
         async with request.app.state.database.session_factory.begin() as session:
             document = await session.scalar(statement)
@@ -144,9 +154,13 @@ async def upload_document(
     x_filename: str = Header(default=""),
 ) -> dict[str, str | int] | JSONResponse:
     settings: Settings = request.app.state.settings
-    expected_key = require_local_api_key(settings)
-    if not hmac.compare_digest(x_api_key.encode("utf-8"), expected_key.encode("utf-8")):
-        raise HTTPException(status_code=401, detail="Invalid API key.")
+    context = None
+    if settings.auth_mode == "auth0":
+        context = await verified_workspace(request)
+    else:
+        expected_key = require_local_api_key(settings)
+        if not hmac.compare_digest(x_api_key.encode("utf-8"), expected_key.encode("utf-8")):
+            raise HTTPException(status_code=401, detail="Invalid API key.")
 
     media_type = request.headers.get("content-type", "").split(";", maxsplit=1)[0].strip().lower()
     suffixes = {"application/pdf": {".pdf"}, "text/plain": {".txt"}, "text/html": {".html", ".htm"},
@@ -229,11 +243,18 @@ async def upload_document(
     transaction_body_complete = False
     try:
         async with database.session_factory.begin() as session:
-            tenant = await session.scalar(select(Tenant).where(Tenant.slug == "local"))
-            if tenant is None:
-                tenant = Tenant(name="Local", slug="local")
-                session.add(tenant)
-                await session.flush()
+            if context is None:
+                tenant = await session.scalar(select(Tenant).where(Tenant.slug == "local"))
+                if tenant is None:
+                    tenant = Tenant(name="Local", slug="local")
+                    session.add(tenant)
+                    await session.flush()
+            else:
+                tenant = await session.scalar(select(Tenant).where(Tenant.id == context.tenant_id,
+                    Tenant.is_active.is_(True)).with_for_update())
+                if tenant is None or await active_membership(session, tenant_id=context.tenant_id,
+                                                               user_id=context.user_id) is None:
+                    raise HTTPException(status_code=403, detail="Workspace access denied.")
 
             document = Document(tenant_id=tenant.id, title=title)
             session.add(document)
@@ -243,7 +264,7 @@ async def upload_document(
                     tenant_id=tenant.id,
                     document_id=document.id,
                     principal_type=DocumentACLPrincipalType.USER,
-                    principal_id=settings.local_principal_id,
+                    principal_id=settings.local_principal_id if context is None else context.user_id,
                     permission=DocumentPermission.ADMIN,
                 )
             )

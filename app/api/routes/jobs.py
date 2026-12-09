@@ -9,6 +9,8 @@ from pydantic import BaseModel
 from sqlalchemy import exists, select
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.access import readable_documents
+from app.api.identity import verified_workspace
 from app.config import Settings
 from app.db.models import (
     Document,
@@ -38,29 +40,36 @@ class JobStatusResponse(BaseModel):
 @router.get("/jobs/{job_id}", response_model=JobStatusResponse)
 async def job_status(job_id: UUID, request: Request, x_api_key: Annotated[str, Header()] = "") -> JobStatusResponse:
     settings: Settings = request.app.state.settings
-    expected_key = settings.local_api_key.get_secret_value() if settings.local_api_key else ""
-    if not expected_key.strip() or not hmac.compare_digest(x_api_key.encode(), expected_key.encode()):
-        raise HTTPException(status_code=401, detail="Invalid API key.")
+    if settings.auth_mode == "auth0":
+        context = await verified_workspace(request)
+        allowed = readable_documents(tenant_id=context.tenant_id, user_id=context.user_id).with_only_columns(Document.id)
+        statement = (select(IngestionJob)
+            .join(Document, (Document.id == IngestionJob.document_id) & (Document.tenant_id == IngestionJob.tenant_id))
+            .where(IngestionJob.id == job_id, Document.id.in_(allowed)))
+    else:
+        expected_key = settings.local_api_key.get_secret_value() if settings.local_api_key else ""
+        if not expected_key.strip() or not hmac.compare_digest(x_api_key.encode(), expected_key.encode()):
+            raise HTTPException(status_code=401, detail="Invalid API key.")
 
-    acl = exists(select(DocumentACL.id).where(
-        DocumentACL.tenant_id == Document.tenant_id,
-        DocumentACL.document_id == Document.id,
-        DocumentACL.principal_type == DocumentACLPrincipalType.USER,
-        DocumentACL.principal_id == settings.local_principal_id,
-        DocumentACL.permission.in_((DocumentPermission.READ, DocumentPermission.ADMIN)),
-    ))
-    statement = (
-        select(IngestionJob)
-        .join(Document, (Document.id == IngestionJob.document_id) & (Document.tenant_id == IngestionJob.tenant_id))
-        .join(Tenant, Tenant.id == Document.tenant_id)
-        .where(
-            IngestionJob.id == job_id,
-            Tenant.slug == "local",
-            Tenant.is_active.is_(True),
-            Document.archived_at.is_(None),
-            acl,
+        acl = exists(select(DocumentACL.id).where(
+            DocumentACL.tenant_id == Document.tenant_id,
+            DocumentACL.document_id == Document.id,
+            DocumentACL.principal_type == DocumentACLPrincipalType.USER,
+            DocumentACL.principal_id == settings.local_principal_id,
+            DocumentACL.permission.in_((DocumentPermission.READ, DocumentPermission.ADMIN)),
+        ))
+        statement = (
+            select(IngestionJob)
+            .join(Document, (Document.id == IngestionJob.document_id) & (Document.tenant_id == IngestionJob.tenant_id))
+            .join(Tenant, Tenant.id == Document.tenant_id)
+            .where(
+                IngestionJob.id == job_id,
+                Tenant.slug == "local",
+                Tenant.is_active.is_(True),
+                Document.archived_at.is_(None),
+                acl,
+            )
         )
-    )
     try:
         async with request.app.state.database.session_factory.begin() as session:
             job = await session.scalar(statement)

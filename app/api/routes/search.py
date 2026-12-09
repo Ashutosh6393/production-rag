@@ -13,6 +13,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.answering.exceptions import AnswerProviderError
 from app.answering.openai import OpenAIAnswerProvider
 from app.answering.service import AnswerService
+from app.api.access import readable_documents
+from app.api.identity import verified_workspace
 from app.config import Settings
 from app.db.models.document import Document
 from app.db.models.document_acl import DocumentACL
@@ -68,34 +70,42 @@ async def search_document(
     x_api_key: Annotated[str, Header()] = "",
 ) -> SearchResponse:
     settings: Settings = request.app.state.settings
-    expected_key = settings.local_api_key.get_secret_value() if settings.local_api_key else ""
-    if not expected_key.strip() or not hmac.compare_digest(x_api_key.encode(), expected_key.encode()):
-        raise HTTPException(status_code=401, detail="Invalid API key.")
+    if settings.auth_mode == "auth0":
+        context = await verified_workspace(request)
+        allowed = readable_documents(tenant_id=context.tenant_id, user_id=context.user_id).with_only_columns(Document.id)
+        statement = (select(DocumentVersion).join(Document, Document.id == DocumentVersion.document_id)
+            .where(Document.id == body.document_id, Document.id.in_(allowed),
+                   Document.published_version_id == DocumentVersion.id,
+                   DocumentVersion.tenant_id == Document.tenant_id, DocumentVersion.status == DocumentVersionStatus.READY))
+    else:
+        expected_key = settings.local_api_key.get_secret_value() if settings.local_api_key else ""
+        if not expected_key.strip() or not hmac.compare_digest(x_api_key.encode(), expected_key.encode()):
+            raise HTTPException(status_code=401, detail="Invalid API key.")
 
-    acl = exists(
-        select(DocumentACL.id).where(
-            DocumentACL.tenant_id == Document.tenant_id,
-            DocumentACL.document_id == Document.id,
-            DocumentACL.principal_type == DocumentACLPrincipalType.USER,
-            DocumentACL.principal_id == settings.local_principal_id,
-            DocumentACL.permission.in_((DocumentPermission.READ, DocumentPermission.ADMIN)),
+        acl = exists(
+            select(DocumentACL.id).where(
+                DocumentACL.tenant_id == Document.tenant_id,
+                DocumentACL.document_id == Document.id,
+                DocumentACL.principal_type == DocumentACLPrincipalType.USER,
+                DocumentACL.principal_id == settings.local_principal_id,
+                DocumentACL.permission.in_((DocumentPermission.READ, DocumentPermission.ADMIN)),
+            )
         )
-    )
-    statement = (
-        select(DocumentVersion)
-        .join(Document, Document.id == DocumentVersion.document_id)
-        .join(Tenant, Tenant.id == Document.tenant_id)
-        .where(
-            Document.id == body.document_id,
-            Tenant.slug == "local",
-            Tenant.is_active.is_(True),
-            Document.archived_at.is_(None),
-            Document.published_version_id == DocumentVersion.id,
-            DocumentVersion.tenant_id == Tenant.id,
-            DocumentVersion.status == DocumentVersionStatus.READY,
-            acl,
+        statement = (
+            select(DocumentVersion)
+            .join(Document, Document.id == DocumentVersion.document_id)
+            .join(Tenant, Tenant.id == Document.tenant_id)
+            .where(
+                Document.id == body.document_id,
+                Tenant.slug == "local",
+                Tenant.is_active.is_(True),
+                Document.archived_at.is_(None),
+                Document.published_version_id == DocumentVersion.id,
+                DocumentVersion.tenant_id == Tenant.id,
+                DocumentVersion.status == DocumentVersionStatus.READY,
+                acl,
+            )
         )
-    )
     try:
         async with request.app.state.database.session_factory.begin() as session:
             version = await session.scalar(statement)
