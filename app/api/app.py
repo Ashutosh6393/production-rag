@@ -25,10 +25,16 @@ from app.vector_store.qdrant.collection import QdrantCollectionManager
 from app.vector_store.qdrant.store import QdrantVectorStore
 
 
+def validate_auth_startup(settings) -> None:
+    if settings.auth_mode == "auth0":
+        raise RuntimeError("Auth0 mode is not yet available for API routes.")
+    require_local_api_key(settings)
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    require_local_api_key(settings)
+    validate_auth_startup(settings)
     database = Database(settings)
     qdrant = None
     storage = None

@@ -1,8 +1,9 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
-from pydantic import AnyHttpUrl, Field, SecretStr
+from pydantic import AnyHttpUrl, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,10 +41,31 @@ class Settings(BaseSettings):
     ocr_language: str = Field(default="eng", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_]+(?:\+[A-Za-z0-9_]+)*$")
     ocr_tessdata_dir: Path | None = None
     local_api_key: SecretStr | None = None
+    auth_mode: Literal["local", "auth0"] = "local"
+    app_environment: Literal["development", "production"] = "development"
+    auth0_domain: str | None = Field(default=None, max_length=253,
+        pattern=r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+    auth0_audience: str | None = None
+    auth0_client_id: str | None = None
+    auth0_required_scope: str | None = None
     local_principal_id: UUID = UUID("00000000-0000-0000-0000-000000000001")
     local_upload_directory: Path = Path("data/uploads")
     local_max_upload_bytes: int = Field(default=10 * 1024 * 1024, gt=0, le=100 * 1024 * 1024)
     local_max_pdf_pages: int = Field(default=100, gt=0, le=1000)
+
+    @model_validator(mode="after")
+    def validate_auth_configuration(self):
+        if self.app_environment == "production" and self.auth_mode == "local":
+            raise ValueError("Local authentication is not allowed in production.")
+        if self.auth_mode == "auth0":
+            values = (self.auth0_domain, self.auth0_audience, self.auth0_client_id, self.auth0_required_scope)
+            if any(not value or value != value.strip() for value in values):
+                raise ValueError("Auth0 domain, audience, client ID and scope are required.")
+            if self.auth0_audience == self.auth0_client_id or self.local_api_key is not None:
+                raise ValueError("Auth0 requires a distinct API audience and no local API key.")
+            if any(char.isspace() for char in self.auth0_required_scope):
+                raise ValueError("Auth0 scope must be a single permission.")
+        return self
 
 
 @lru_cache(maxsize=1)
