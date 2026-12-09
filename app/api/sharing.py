@@ -20,6 +20,31 @@ class SharingError(ValueError):
     """A document access change cannot be made."""
 
 
+async def list_document_access(
+    session: AsyncSession, *, tenant_id: UUID, document_id: UUID, actor_id: UUID, limit: int, after: UUID | None,
+):
+    """List explicit grants only for a current document administrator."""
+    actor = await active_membership(session, tenant_id=tenant_id, user_id=actor_id)
+    document = await session.scalar(select(Document).where(Document.id == document_id, Document.tenant_id == tenant_id,
+        Document.archived_at.is_(None)))
+    admin = await session.scalar(select(exists(select(DocumentACL.id).where(
+        DocumentACL.tenant_id == tenant_id, DocumentACL.document_id == document_id,
+        DocumentACL.principal_type == DocumentACLPrincipalType.USER, DocumentACL.principal_id == actor_id,
+        DocumentACL.permission == DocumentPermission.ADMIN))))
+    if actor is None or document is None or not admin:
+        raise SharingError("Document access cannot be read.")
+    statement = (select(DocumentACL, User)
+        .join(User, User.id == DocumentACL.principal_id)
+        .join(WorkspaceMembership, (WorkspaceMembership.tenant_id == DocumentACL.tenant_id)
+              & (WorkspaceMembership.user_id == User.id))
+        .where(DocumentACL.tenant_id == tenant_id, DocumentACL.document_id == document_id,
+               DocumentACL.principal_type == DocumentACLPrincipalType.USER,
+               User.is_active.is_(True), WorkspaceMembership.is_active.is_(True)))
+    if after is not None:
+        statement = statement.where(DocumentACL.id > after)
+    return (await session.execute(statement.order_by(DocumentACL.id).limit(limit + 1))).all()
+
+
 async def set_document_access(
     session: AsyncSession, *, tenant_id: UUID, document_id: UUID, actor_id: UUID, target_id: UUID,
     permission: DocumentPermission | None,

@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import delete, exists, select
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.access import active_membership
@@ -67,6 +67,7 @@ async def change_membership(
             DocumentACL.principal_id == target_id))
     target.role = role
     target.is_active = is_active
+    target.updated_at = await session.scalar(select(func.clock_timestamp()))
     session.add(AccessAudit(tenant_id=tenant_id, actor_id=actor_id, action="membership.changed",
                             outcome="SUCCESS", target_id=target_id))
     await session.flush()

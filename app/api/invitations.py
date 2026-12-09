@@ -51,7 +51,7 @@ async def create_invitation(
     secret = secrets.token_urlsafe(32)
     invitation = WorkspaceInvitation(tenant_id=tenant_id, email=email, role=role,
         secret_hash=hashlib.sha256(secret.encode("ascii")).hexdigest(), expires_at=now + timedelta(days=7),
-        created_by=actor_id)
+        created_by=actor_id, created_at=now)
     session.add(invitation)
     await session.flush()
     session.add(AccessAudit(tenant_id=tenant_id, actor_id=actor_id, action="invitation.created",
@@ -97,7 +97,7 @@ async def accept_invitation(
         membership = WorkspaceMembership(tenant_id=tenant.id, user_id=user.id, role=invitation.role, is_active=True)
         session.add(membership)
     else:
-        if membership.is_active:
+        if membership.is_active or invitation.created_at <= membership.updated_at:
             raise InvitationError("Invalid invitation.")
         membership.role = invitation.role
         membership.is_active = True
@@ -106,3 +106,22 @@ async def accept_invitation(
                             outcome="SUCCESS", target_id=invitation.id))
     await session.flush()
     return membership
+
+
+async def revoke_invitation(session: AsyncSession, *, tenant_id: UUID, actor_id: UUID, invitation_id: UUID) -> None:
+    """Revoke an unused invitation as a current workspace administrator."""
+    if not session.in_transaction():
+        raise ValueError("Open a transaction before revoking an invitation.")
+    tenant = await session.scalar(select(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)).with_for_update())
+    member = await active_membership(session, tenant_id=tenant_id, user_id=actor_id)
+    if tenant is None or member is None or member.role != "ADMIN":
+        raise InvitationError("Invalid invitation.")
+    invitation = await session.scalar(select(WorkspaceInvitation).where(
+        WorkspaceInvitation.id == invitation_id, WorkspaceInvitation.tenant_id == tenant_id,
+        WorkspaceInvitation.accepted_at.is_(None), WorkspaceInvitation.revoked_at.is_(None)).with_for_update())
+    if invitation is None:
+        raise InvitationError("Invalid invitation.")
+    invitation.revoked_at = await session.scalar(select(func.clock_timestamp()))
+    session.add(AccessAudit(tenant_id=tenant_id, actor_id=actor_id, action="invitation.revoked",
+                            outcome="SUCCESS", target_id=invitation.id))
+    await session.flush()

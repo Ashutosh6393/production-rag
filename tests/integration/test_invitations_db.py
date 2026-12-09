@@ -140,3 +140,47 @@ def test_concurrent_acceptance_succeeds_once():
             await engine.dispose()
 
     asyncio.run(check())
+
+
+def test_removed_member_needs_a_new_invitation():
+    from app.api.invitations import InvitationError, accept_invitation, create_invitation, revoke_invitation
+    from app.api.memberships import change_membership
+
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set TEST_DATABASE_URL to a disposable migrated PostgreSQL database.")
+
+    async def check():
+        engine = create_async_engine(url)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with factory.begin() as session:
+                tenant = Tenant(name="Team", slug=uuid4().hex)
+                admin = User(issuer="https://test/", subject=uuid4().hex)
+                member = User(issuer="https://test/", subject=uuid4().hex)
+                session.add_all([tenant, admin, member])
+                await session.flush()
+                session.add_all([WorkspaceMembership(tenant_id=tenant.id, user_id=admin.id, role="ADMIN"),
+                                 WorkspaceMembership(tenant_id=tenant.id, user_id=member.id, role="MEMBER")])
+                await session.flush()
+                old, old_secret = await create_invitation(session, tenant_id=tenant.id, actor_id=admin.id,
+                                                           email="member@example.com", role="MEMBER")
+                await change_membership(session, tenant_id=tenant.id, actor_id=admin.id, target_id=member.id,
+                                        role="MEMBER", is_active=False)
+                await change_membership(session, tenant_id=tenant.id, actor_id=admin.id, target_id=member.id,
+                                        role="ADMIN", is_active=False)
+                identity = VerifiedIdentity(issuer=member.issuer, subject=member.subject)
+                with pytest.raises(InvitationError):
+                    await accept_invitation(session, secret=old_secret, identity=identity,
+                                            verified_email="member@example.com")
+                await revoke_invitation(session, tenant_id=tenant.id, actor_id=admin.id, invitation_id=old.id)
+                _, new_secret = await create_invitation(session, tenant_id=tenant.id, actor_id=admin.id,
+                                                         email="member@example.com", role="MEMBER")
+                restored = await accept_invitation(session, secret=new_secret, identity=identity,
+                                                    verified_email="member@example.com")
+                assert restored.is_active
+                await session.rollback()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(check())
