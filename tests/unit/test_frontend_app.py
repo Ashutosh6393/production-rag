@@ -1,0 +1,110 @@
+from streamlit.testing.v1 import AppTest
+
+
+def test_signed_out_user_sees_sign_in():
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.run()
+    assert not app.exception
+    assert any(button.label == "Sign in" for button in app.button)
+
+
+def test_local_mode_does_not_ask_for_auth0_login(monkeypatch):
+    from frontend.api import APIClient
+
+    monkeypatch.setattr(APIClient, "request", lambda *a, **kw: {"documents": [], "next_after": None})
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "local", "api_url": "http://127.0.0.1:8000", "local_api_key": "test-key"}
+    app.run()
+    assert not app.exception
+    assert not any(button.label == "Sign in" for button in app.button)
+
+
+def test_missing_configuration_shows_a_helpful_error():
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "local", "api_url": "http://127.0.0.1:8000"}
+    app.run()
+    assert not app.exception
+    assert app.error
+
+
+def test_local_user_can_choose_a_document_and_ask(monkeypatch):
+    from frontend.api import APIClient
+
+    def request(self, method, path, **kwargs):
+        if path == "/documents":
+            return {"documents": [{"document_id": "doc-1", "title": "Guide", "published_version_id": "v1"}],
+                    "next_after": None}
+        if path == "/search":
+            assert kwargs["json"] == {"document_id": "doc-1", "query": "What is it?"}
+            return {"answer": "A guide.", "citations": [{"page": 1}]}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "local", "api_url": "http://127.0.0.1:8000", "local_api_key": "test-key"}
+    app.run()
+    assert not app.exception
+    assert "Guide" in app.selectbox[0].options
+    app.text_input[0].input("What is it?")
+    app.button(key="ask").click().run()
+    assert not app.exception
+    assert any("A guide." in item.value for item in app.markdown)
+
+
+def test_empty_document_list_has_clear_message(monkeypatch):
+    from frontend.api import APIClient
+
+    monkeypatch.setattr(APIClient, "request", lambda *a, **kw: {"documents": [], "next_after": None})
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "local", "api_url": "http://localhost:8000", "local_api_key": "test-key"}
+    app.run()
+    assert not app.exception
+    assert any("No documents" in item.value for item in app.info)
+
+
+def test_empty_workspace_offers_file_upload(monkeypatch):
+    from frontend.api import APIClient
+
+    monkeypatch.setattr(APIClient, "request", lambda *a, **kw: {"documents": [], "next_after": None})
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "local", "api_url": "http://localhost:8000", "local_api_key": "test-key"}
+    app.run()
+    assert not app.exception
+    assert app.get("file_uploader")
+
+
+def test_signed_in_user_sees_only_their_workspaces(monkeypatch):
+    from frontend.api import APIClient
+
+    def request(self, method, path, **kwargs):
+        if path == "/me":
+            return {"workspaces": [{"workspace_id": "one", "name": "First"},
+                                   {"workspace_id": "two", "name": "Second"}]}
+        assert path == "/documents"
+        assert kwargs["workspace"] in {"one", "two"}
+        return {"documents": [], "next_after": None}
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
+    app.run()
+    assert not app.exception
+    assert app.selectbox[0].options == ["First", "Second"]
+
+
+def test_unready_document_is_visible_but_cannot_be_searched(monkeypatch):
+    from frontend.api import APIClient
+
+    monkeypatch.setattr(APIClient, "request", lambda *a, **kw: {
+        "documents": [{"document_id": "doc-1", "title": "Processing guide", "published_version_id": None}],
+        "next_after": None,
+    })
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "local", "api_url": "http://localhost:8000", "local_api_key": "test-key"}
+    app.run()
+    assert any("Processing guide" in item.value for item in app.markdown)
+    assert not app.selectbox
+
+

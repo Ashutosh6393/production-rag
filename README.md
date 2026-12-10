@@ -14,6 +14,12 @@ When background processing is enabled, `/health/ready` also checks that Redis re
 
 PostgreSQL, Qdrant, and Redis ports are bound to this computer only. Their data stays in Compose volumes. Redis carries work messages when background uploads are enabled. Set `REDIS_HOST_PORT` in `.env` if port 6379 is already in use.
 
+## Start the Streamlit screen
+
+Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml`. For local development, set `local_api_key` to the same private value as `LOCAL_API_KEY` in `.env`. Start the API, then run `uv run streamlit run frontend/app.py --server.address 127.0.0.1`. Open `http://localhost:8501`. Local-key mode is only for a private local app, not shared access.
+
+The screen can list documents, upload supported files, check a background upload, and ask questions about one ready document. If a file has a non-ASCII name, rename it before uploading. Auth0 sign-in settings are shown in the example file, but the real Auth0 sign-in flow has not yet been checked. Do not commit `secrets.toml` or share its contents.
+
 ## Upload one PDF
 
 Send the PDF bytes to `POST /documents`. Set `Content-Type: application/pdf`, `X-Filename: report.pdf`, and `X-API-Key` to the value in `.env`. The API keeps the file under a generated name and returns its document and version IDs. By default, it processes the PDF before returning.

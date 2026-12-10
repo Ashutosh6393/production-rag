@@ -13,6 +13,7 @@ wheels/
 .env
 .local/
 .config/auth0/
+.streamlit/secrets.toml
 
 sample.pdf
 app.zip
