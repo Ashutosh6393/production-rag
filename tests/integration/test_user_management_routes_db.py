@@ -63,6 +63,14 @@ def test_member_and_document_access_routes_enforce_admin_rights():
             admin = {"Authorization": "Bearer admin", "X-Workspace-ID": str(tenant_id)}
             member = admin | {"Authorization": "Bearer member"}
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                workspace_path = f"/workspaces/{tenant_id}"
+                assert (await client.patch(workspace_path, headers=member, json={"name": "Wrong"})).status_code == 403
+                assert (await client.patch(f"/workspaces/{uuid4()}", headers=admin, json={"name": "Wrong"})).status_code == 404
+                for bad in ("", "   ", "x" * 201):
+                    assert (await client.patch(workspace_path, headers=admin, json={"name": bad})).status_code == 422
+                renamed = await client.patch(workspace_path, headers=admin, json={"name": "  New name  "})
+                assert renamed.status_code == 200
+                assert (await client.get("/me", headers=member)).json()["workspaces"][0]["name"] == "New name"
                 members_path = f"/workspaces/{tenant_id}/members"
                 assert (await client.get(members_path, headers=member)).status_code == 403
                 assert (await client.get(f"/documents/{doc_id}/access", headers=member)).status_code == 404

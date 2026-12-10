@@ -438,6 +438,7 @@ def test_member_sees_filename_and_status_without_admin_controls(monkeypatch):
     assert not app.exception
     assert not app.get("file_uploader")
     assert not app.toggle
+    assert not any(item.label == "Workspace name" for item in app.text_input)
     assert any("Report.final.pdf" in item.value for item in app.text)
     assert any("processing" in item.value.lower() for item in app.caption)
     assert not any("Alex" in item.value for item in app.sidebar.markdown)
@@ -472,5 +473,32 @@ def test_admin_sidebar_and_sharing_use_other_members_emails(monkeypatch):
     assert app.selectbox(key="access_user").options == ["other@example.com"]
     assert next(item for item in app.button if item.label == "Remove member").proto.type == "primary"
     assert next(item for item in app.button if item.label == "Remove access").proto.type == "primary"
+
+
+def test_admin_can_rename_workspace(monkeypatch):
+    from frontend.api import APIClient
+
+    name = ["First"]
+    def request(self, method, path, **kwargs):
+        if path == "/me":
+            return {"user_id": "self", "workspaces": [{"workspace_id": "one", "name": name[0], "role": "ADMIN"}]}
+        if path == "/workspaces/one" and method == "PATCH":
+            name[0] = kwargs["json"]["name"]
+            return {"name": name[0]}
+        if path == "/workspaces/one/members":
+            return {"members": [], "next_after": None}
+        if path == "/documents":
+            return {"documents": [], "next_after": None}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.user = {"is_logged_in": True, "tokens": {"access": "token"}}
+    app.run()
+    app.text_input(key="workspace_name").input("New name")
+    app.button(key="save_workspace_name").click().run()
+    assert not app.exception
+    assert app.selectbox[0].options == ["New name"]
 
 

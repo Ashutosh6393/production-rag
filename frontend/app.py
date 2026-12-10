@@ -77,7 +77,7 @@ try:
         is_admin = next(item for item in workspaces if str(item["workspace_id"]) == workspace).get("role") == "ADMIN"
         if is_admin:
             members = list_members(client, workspace)
-            show_workspace_admin(client, workspace, user.get("user_id"), members)
+            show_workspace_admin(client, workspace, user.get("user_id"), members, choices[workspace])
 except (KeyError, ValueError):
     st.error("The frontend settings are missing or invalid. Check the setup instructions.")
     st.stop()

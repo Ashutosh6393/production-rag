@@ -4,7 +4,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -35,6 +35,16 @@ class CurrentUserResponse(BaseModel):
     user_id: UUID
     display_name: str | None
     workspaces: list[WorkspaceSummary]
+
+
+class WorkspaceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=200)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def trim_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 class InvitationCreate(BaseModel):
@@ -114,6 +124,24 @@ async def current_user(request: Request) -> CurrentUserResponse:
     return CurrentUserResponse(user_id=user.id, display_name=user.display_name,
         workspaces=[WorkspaceSummary(workspace_id=tenant.id, name=tenant.name, role=membership.role)
                     for membership, tenant in rows])
+
+
+@router.patch("/workspaces/{workspace_id}")
+async def rename_workspace(workspace_id: UUID, body: WorkspaceUpdate, request: Request) -> dict[str, str]:
+    context = await verified_workspace(request)
+    if workspace_id != context.tenant_id:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+    try:
+        async with request.app.state.database.session_factory.begin() as session:
+            tenant = await session.scalar(select(Tenant).where(Tenant.id == workspace_id,
+                                          Tenant.is_active.is_(True)).with_for_update())
+            actor = await active_membership(session, tenant_id=workspace_id, user_id=context.user_id)
+            if tenant is None or actor is None or actor.role != "ADMIN":
+                raise HTTPException(status_code=403, detail="Workspace access denied.")
+            tenant.name = body.name
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="Workspace is temporarily unavailable.") from None
+    return {"name": body.name}
 
 
 @router.post("/workspaces/{workspace_id}/invitations", response_model=InvitationCreated, status_code=201)

@@ -19,11 +19,30 @@ def list_members(client, workspace):
         seen.add(after)
 
 
-def show_workspace_admin(client, workspace, current_user_id, members):
+def show_workspace_admin(client, workspace, current_user_id, members, workspace_name):
     if st.session_state.get("member_scope") != workspace:
         st.session_state.member_scope = workspace
         st.session_state.member_after = None
         st.session_state.member_notice = None
+        st.session_state.workspace_name = workspace_name
+        st.session_state.workspace_notice = None
+    with st.sidebar.expander("Workspace settings"):
+        if st.session_state.get("workspace_notice"):
+            st.success(st.session_state.pop("workspace_notice"))
+        with st.form("workspace_form"):
+            name = st.text_input("Workspace name", key="workspace_name", max_chars=200)
+            save = st.form_submit_button("Save workspace name", key="save_workspace_name")
+        if save:
+            if not name.strip():
+                st.error("Enter a workspace name.")
+            else:
+                try:
+                    client.request("PATCH", f"/workspaces/{workspace}", workspace=workspace,
+                                   json={"name": name.strip()})
+                    st.session_state.workspace_notice = "Workspace name updated."
+                    st.rerun()
+                except APIError as error:
+                    st.error(str(error))
     with st.sidebar.expander("Manage people"):
         if st.session_state.get("member_notice"):
             st.success(st.session_state.pop("member_notice"))
