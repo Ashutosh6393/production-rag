@@ -9,6 +9,7 @@ if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 from frontend.api import APIClient, APIError, upload_document
+from frontend.users import show_document_access, show_workspace_admin
 
 st.set_page_config(page_title="Document search", page_icon="📄")
 st.title("Document search")
@@ -35,13 +36,32 @@ try:
             st.error("Sign-in did not provide an access token. Please sign in again.")
             st.stop()
         client = APIClient(api_url, token=token)
-        user = client.request("GET", "/me")
+        with st.expander("Accept an invitation"):
+            with st.form("accept_form", clear_on_submit=True):
+                secret = st.text_input("Invitation code", type="password", key="invitation_secret")
+                accept = st.form_submit_button("Accept invitation", key="accept_invitation")
+            if accept:
+                try:
+                    with st.spinner("Accepting invitation..."):
+                        client.request("POST", "/invitations/accept", json={"secret": secret})
+                    st.success("Invitation accepted.")
+                except APIError as error:
+                    st.error(str(error))
+        try:
+            user = client.request("GET", "/me")
+        except APIError as error:
+            if error.status == 401:
+                st.info("Accept an invitation to join a workspace, or sign in again.")
+                st.stop()
+            raise
         workspaces = user["workspaces"]
         if not workspaces:
             st.info("You do not belong to a workspace yet.")
             st.stop()
         choices = {str(item["workspace_id"]): item["name"] for item in workspaces}
         workspace = st.sidebar.selectbox("Workspace", list(choices), format_func=choices.get)
+        if next(item for item in workspaces if str(item["workspace_id"]) == workspace).get("role") == "ADMIN":
+            show_workspace_admin(client, workspace)
 except (KeyError, ValueError):
     st.error("The frontend settings are missing or invalid. Check the setup instructions.")
     st.stop()
@@ -55,20 +75,57 @@ if st.session_state.get("document_scope") != scope:
     st.session_state.document_scope = scope
     st.session_state.document_after = None
     st.session_state.upload_job = None
+    st.session_state.job_notice = None
+    st.session_state.job_paused = False
 uploaded = st.file_uploader("Choose a file", type=["pdf", "docx", "txt", "html", "htm"])
 if st.button("Upload", disabled=uploaded is None):
     try:
-        result = upload_document(client, uploaded.name, uploaded.getvalue(), workspace=workspace)
+        with st.spinner("Uploading and processing your document..."):
+            result = upload_document(client, uploaded.name, uploaded.getvalue(), workspace=workspace)
         st.session_state.upload_job = result.get("job_id")
+        st.session_state.job_paused = False
+        st.session_state.job_notice = None
         st.success("Upload received. Status: " + result["status"])
     except (APIError, ValueError) as error:
         st.error(str(error))
-if st.session_state.get("upload_job") and st.button("Check upload status"):
-    try:
-        job = client.request("GET", f"/jobs/{st.session_state.upload_job}", workspace=workspace)
-        st.info("Upload status: " + job["status"])
-    except APIError as error:
-        st.error(str(error))
+if st.session_state.get("job_notice"):
+    kind, message = st.session_state.job_notice
+    (st.success if kind == "success" else st.error)(message)
+if st.session_state.get("upload_job"):
+    if st.session_state.get("job_paused"):
+        st.warning("Could not check the upload status.")
+        if st.button("Retry status check"):
+            st.session_state.job_paused = False
+            st.rerun()
+    else:
+        @st.fragment(run_every="5s")
+        def show_upload_status():
+            if not st.session_state.get("upload_job"):
+                if st.session_state.get("job_notice"):
+                    kind, message = st.session_state.job_notice
+                    (st.success if kind == "success" else st.error)(message)
+                return
+            if st.session_state.get("job_paused"):
+                st.warning("Could not check the upload status.")
+                if st.button("Retry status check"):
+                    st.session_state.job_paused = False
+                    st.rerun()
+                return
+            try:
+                job = client.request("GET", f"/jobs/{st.session_state.upload_job}", workspace=workspace)
+                status = job["status"]
+                if status in ("SUCCEEDED", "FAILED", "CANCELLED"):
+                    st.session_state.upload_job = None
+                    st.session_state.job_notice = (("success", "Your document is ready.") if status == "SUCCEEDED"
+                                                   else ("error", "Document processing did not finish."))
+                    kind, message = st.session_state.job_notice
+                    (st.success if kind == "success" else st.error)(message)
+                else:
+                    st.info("Upload status: " + ("Waiting" if status == "PENDING" else "Processing"))
+            except APIError:
+                st.session_state.job_paused = True
+                st.warning("Could not check the upload status. You can retry shortly.")
+        show_upload_status()
 try:
     params = {"after": st.session_state.document_after} if st.session_state.document_after else {}
     page = client.request("GET", "/documents", workspace=workspace, params=params)
@@ -80,13 +137,16 @@ try:
     ready = {item["document_id"]: item["title"] for item in documents if item["published_version_id"]}
     if ready:
         document = st.selectbox("Choose a document", list(ready), format_func=ready.get)
+        if mode == "auth0":
+            show_document_access(client, workspace, document)
         question = st.text_input("Ask a question")
         if st.button("Ask", key="ask"):
             if not question.strip():
                 st.warning("Enter a question first.")
             else:
-                result = client.request("POST", "/search", workspace=workspace,
-                                        json={"document_id": document, "query": question.strip()})
+                with st.spinner("Finding an answer..."):
+                    result = client.request("POST", "/search", workspace=workspace,
+                                            json={"document_id": document, "query": question.strip()})
                 if result["answer"]:
                     st.markdown(result["answer"])
                     if result["citations"]:

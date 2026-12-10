@@ -125,3 +125,166 @@ def test_unready_document_is_visible_but_cannot_be_searched(monkeypatch):
     assert not app.selectbox
 
 
+def test_answer_shows_loading_message_during_request(monkeypatch):
+    from contextlib import contextmanager
+
+    import streamlit as st
+
+    from frontend.api import APIClient
+
+    active = []
+
+    @contextmanager
+    def spinner(message, **kwargs):
+        active.append(message)
+        try:
+            yield
+        finally:
+            active.pop()
+
+    def request(self, method, path, **kwargs):
+        if path == "/documents":
+            return {"documents": [{"document_id": "doc-1", "title": "Guide", "published_version_id": "v1"}],
+                    "next_after": None}
+        assert active == ["Finding an answer..."]
+        return {"answer": "Yes", "citations": []}
+
+    monkeypatch.setattr(st, "spinner", spinner)
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "local", "api_url": "http://localhost:8000", "local_api_key": "test-key"}
+    app.run()
+    app.text_input[0].input("Question")
+    app.button(key="ask").click().run()
+    assert not app.exception
+    assert any("Yes" in item.value for item in app.markdown)
+
+
+def test_finished_background_job_stops_refreshing(monkeypatch):
+    from frontend.api import APIClient
+
+    def request(self, method, path, **kwargs):
+        if path == "/jobs/job-1":
+            return {"status": "SUCCEEDED"}
+        return {"documents": [], "next_after": None}
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "local", "api_url": "http://localhost:8000", "local_api_key": "test-key"}
+    app.session_state["document_scope"] = "local"
+    app.session_state["document_after"] = None
+    app.session_state["upload_job"] = "job-1"
+    app.run()
+    assert not app.exception
+    assert app.session_state["upload_job"] is None
+    assert any("ready" in item.value.lower() for item in app.success)
+
+
+def test_invited_user_can_accept_before_they_have_a_workspace(monkeypatch):
+    from frontend.api import APIClient, APIError
+
+    accepted = []
+    def request(self, method, path, **kwargs):
+        if path == "/invitations/accept":
+            accepted.append(kwargs["json"]["secret"])
+            return {"workspace_id": "new"}
+        if path == "/me" and not accepted:
+            raise APIError("Sign in again.", 401)
+        if path == "/me":
+            return {"workspaces": [{"workspace_id": "new", "name": "New", "role": "MEMBER"}]}
+        return {"documents": [], "next_after": None}
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
+    app.run()
+    app.text_input(key="invitation_secret").input("one-use-secret")
+    app.button(key="accept_invitation").click().run()
+    assert not app.exception
+    assert accepted == ["one-use-secret"]
+    assert app.selectbox[0].options == ["New"]
+
+
+def test_admin_can_create_an_invitation(monkeypatch):
+    from frontend.api import APIClient
+
+    created = []
+    def request(self, method, path, **kwargs):
+        if path == "/me":
+            return {"workspaces": [{"workspace_id": "one", "name": "First", "role": "ADMIN"}]}
+        if path == "/workspaces/one/members":
+            return {"members": [], "next_after": None}
+        if path == "/workspaces/one/invitations":
+            created.append(kwargs["json"])
+            return {"secret": "share-privately", "invitation_id": "invite-1", "expires_at": "soon"}
+        return {"documents": [], "next_after": None}
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
+    app.run()
+    app.text_input(key="invite_email").input("person@example.com")
+    app.button(key="create_invitation").click().run()
+    assert not app.exception
+    assert created == [{"email": "person@example.com", "role": "MEMBER"}]
+    assert any("share-privately" in item.value for item in app.code)
+
+
+def test_document_admin_can_grant_access(monkeypatch):
+    from frontend.api import APIClient
+
+    grants = []
+    def request(self, method, path, **kwargs):
+        if path == "/me":
+            return {"workspaces": [{"workspace_id": "one", "name": "First", "role": "MEMBER"}]}
+        if path == "/documents":
+            return {"documents": [{"document_id": "doc-1", "title": "Guide", "published_version_id": "v1"}],
+                    "next_after": None}
+        if path == "/documents/doc-1/access":
+            return {"grants": [], "next_after": None}
+        if path == "/documents/doc-1/access/12345678-1234-1234-1234-123456789abc":
+            grants.append(kwargs["json"])
+            return None
+        raise AssertionError(path)
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
+    app.run()
+    app.toggle(key="manage_access").set_value(True).run()
+    app.text_input(key="access_user_id").input("12345678-1234-1234-1234-123456789abc")
+    app.button(key="grant_access").click().run()
+    assert not app.exception
+    assert grants == [{"permission": "READ"}]
+
+
+def test_document_access_can_show_next_page(monkeypatch):
+    from frontend.api import APIClient
+
+    def request(self, method, path, **kwargs):
+        if path == "/me":
+            return {"workspaces": [{"workspace_id": "one", "name": "First", "role": "MEMBER"}]}
+        if path == "/documents":
+            return {"documents": [{"document_id": "doc-1", "title": "Guide", "published_version_id": "v1"}],
+                    "next_after": None}
+        if path == "/documents/doc-1/access":
+            after = kwargs.get("params", {}).get("after")
+            return {"grants": [{"user_id": "second" if after else "first", "permission": "READ"}],
+                    "next_after": None if after else "cursor"}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
+    app.run()
+    app.toggle(key="manage_access").set_value(True).run()
+    next_button = next(button for button in app.button if button.label == "Next access page")
+    next_button.click().run()
+    assert not app.exception
+    assert any("second" in item.value for item in app.text)
+
+
