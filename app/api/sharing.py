@@ -48,7 +48,7 @@ async def set_document_access(
     """Replace or remove one user's grant inside the caller's transaction."""
     if not session.in_transaction():
         raise ValueError("Open a transaction before changing document access.")
-    if permission is not None and not isinstance(permission, DocumentPermission):
+    if permission is not None and permission is not DocumentPermission.READ:
         raise SharingError("Document access cannot be changed.")
     tenant = await session.scalar(select(Tenant).where(Tenant.id == tenant_id, Tenant.is_active.is_(True)).with_for_update())
     document = await session.scalar(select(Document).where(Document.id == document_id, Document.tenant_id == tenant_id,

@@ -96,11 +96,14 @@ def test_member_and_document_access_routes_enforce_admin_rights():
                 access = f"/documents/{doc_id}/access"
                 assert (await client.get(access, headers=member)).status_code == 200
                 assert (await client.delete(f"{access}/{user_ids[0]}", headers=admin)).status_code == 404
+                for permission in ("ADMIN", "WRITE"):
+                    assert (await client.put(f"{access}/{user_ids[1]}", headers=admin,
+                                            json={"permission": permission})).status_code in (404, 422)
                 assert (await client.put(f"{access}/{user_ids[1]}", headers=admin,
-                                        json={"permission": "ADMIN"})).status_code == 204
+                                        json={"permission": "READ"})).status_code == 204
                 assert (await client.get(access, headers=member)).status_code == 200
-                assert (await client.delete(f"{access}/{user_ids[0]}", headers=admin)).status_code == 204
-                assert (await client.delete(f"{access}/{user_ids[1]}", headers=member)).status_code == 404
+                assert (await client.delete(f"{access}/{user_ids[0]}", headers=admin)).status_code == 404
+                assert (await client.delete(f"{access}/{user_ids[1]}", headers=member)).status_code == 204
                 assert (await client.get(f"/workspaces/{uuid4()}/members", headers=admin)).status_code == 404
         finally:
             if tenant_id is not None:

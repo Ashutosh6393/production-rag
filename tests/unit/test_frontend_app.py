@@ -328,6 +328,7 @@ def test_document_admin_can_grant_access(monkeypatch):
     app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
     app.run()
     app.sidebar.selectbox(key="access_document").select("doc-1").run()
+    assert not any(item.label == "Permission" for item in app.sidebar.selectbox)
     app.button(key="grant_access").click().run()
     assert not app.exception
     assert grants == [{"permission": "READ"}]

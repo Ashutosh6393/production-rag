@@ -53,20 +53,25 @@ def test_document_sharing_checks_membership_and_keeps_an_admin():
                 with pytest.raises(SharingError):
                     await set_document_access(session, tenant_id=tenant.id, document_id=doc.id, actor_id=admin.id,
                                               target_id=admin.id, permission=None)
+                for permission in (DocumentPermission.WRITE, DocumentPermission.ADMIN):
+                    with pytest.raises(SharingError):
+                        await set_document_access(session, tenant_id=tenant.id, document_id=doc.id, actor_id=admin.id,
+                                                  target_id=member.id, permission=permission)
                 await set_document_access(session, tenant_id=tenant.id, document_id=doc.id, actor_id=admin.id,
-                                          target_id=member.id, permission=DocumentPermission.WRITE)
-                await set_document_access(session, tenant_id=tenant.id, document_id=doc.id, actor_id=admin.id,
-                                          target_id=member.id, permission=DocumentPermission.ADMIN)
+                                          target_id=member.id, permission=DocumentPermission.READ)
                 grants = list(await session.scalars(select(DocumentACL).where(DocumentACL.document_id == doc.id,
                                                                              DocumentACL.principal_id == member.id)))
-                assert len(grants) == 1 and grants[0].permission is DocumentPermission.ADMIN
+                assert len(grants) == 1 and grants[0].permission is DocumentPermission.READ
+                # Existing owner grants must still receive last-owner protection.
+                grants[0].permission = DocumentPermission.ADMIN
+                await session.flush()
                 await set_document_access(session, tenant_id=tenant.id, document_id=doc.id, actor_id=admin.id,
                                           target_id=admin.id, permission=None)
                 with pytest.raises(SharingError):
                     await set_document_access(session, tenant_id=tenant.id, document_id=doc.id, actor_id=admin.id,
                                               target_id=member.id, permission=None)
                 assert await session.scalar(select(func.count()).select_from(AccessAudit).where(
-                    AccessAudit.tenant_id == tenant.id)) == 3
+                    AccessAudit.tenant_id == tenant.id)) == 2
                 await session.rollback()
         finally:
             await engine.dispose()

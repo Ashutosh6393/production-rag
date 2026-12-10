@@ -129,14 +129,14 @@ def show_document_access(client, workspace, document, members, current_user_id):
             return
         with st.form("access_form", clear_on_submit=True):
             user_id = st.selectbox("Member email", list(choices), format_func=choices.get, key="access_user")
-            permission = st.selectbox("Permission", ["READ", "WRITE", "ADMIN"])
-            grant = st.form_submit_button("Save access", key="grant_access")
+            st.caption("Access: Read")
+            grant = st.form_submit_button("Grant read access", key="grant_access")
             remove = st.form_submit_button("Remove access", type="primary")
         if grant or remove:
             target = str(UUID(user_id))
             path = f"/documents/{document}/access/{target}"
             if grant:
-                client.request("PUT", path, workspace=workspace, json={"permission": permission})
+                client.request("PUT", path, workspace=workspace, json={"permission": "READ"})
             else:
                 client.request("DELETE", path, workspace=workspace)
             st.session_state.access_notice = "Document access updated."

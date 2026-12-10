@@ -22,7 +22,7 @@ The screen can list documents, upload supported files, check a background upload
 
 For Auth0, use a rotated client secret and a new random cookie secret. Put them privately in `.streamlit/secrets.toml` using the example settings. Put the API audience under `authorize_params`, as shown in the example. Add `http://localhost:8501/oauth2callback` to both the Auth0 application's allowed callback URLs and allowed logout URLs. Also add `http://localhost:8501` to allowed logout URLs. Set both the screen and API to Auth0 mode as described below. Do not commit `secrets.toml` or share its contents.
 
-In Auth0 mode, signed-in people can accept invitation codes. Workspace admins can rename their workspace, upload files, create or cancel invitations, change other members, and manage access to documents they can see. Members can view and search documents shared with them. Invitation codes are shown once; share them privately. A two-user check covered invitation acceptance, document sharing, removal and sign-out.
+In Auth0 mode, signed-in people can accept invitation codes. Workspace admins can rename their workspace, upload files, create or cancel invitations, change other members, and grant or remove read access to documents they can see. Members can view and search documents shared with them. Invitation codes are shown once; share them privately. A two-user check covered invitation acceptance, document sharing, removal and sign-out.
 
 ## Upload one PDF
 
