@@ -442,6 +442,7 @@ def test_member_sees_filename_and_status_without_admin_controls(monkeypatch):
     assert not app.exception
     assert not app.get("file_uploader")
     assert not app.toggle
+    assert not any(item.label == "Document access" for item in app.sidebar.expander)
     assert not any(item.label == "Workspace name" for item in app.text_input)
     assert any("Report.final.pdf" in item.value for item in app.text)
     assert any("processing" in item.value.lower() for item in app.caption)
@@ -473,8 +474,10 @@ def test_admin_sidebar_and_sharing_use_other_members_emails(monkeypatch):
     assert not app.exception
     assert {"Manage people", "Members"} <= {item.label for item in app.sidebar.expander}
     assert next(item for item in app.sidebar.selectbox if item.label == "Member").options == ["other@example.com"]
+    assert any(item.label == "Document access" for item in app.sidebar.expander)
+    assert app.sidebar.toggle(key="manage_access")
     app.toggle(key="manage_access").set_value(True).run()
-    assert app.selectbox(key="access_user").options == ["other@example.com"]
+    assert app.sidebar.selectbox(key="access_user").options == ["other@example.com"]
     assert next(item for item in app.button if item.label == "Remove member").proto.type == "primary"
     assert next(item for item in app.button if item.label == "Remove access").proto.type == "primary"
 

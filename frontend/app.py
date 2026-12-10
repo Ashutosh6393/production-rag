@@ -163,8 +163,13 @@ try:
              for item in documents if item["published_version_id"]}
     if ready:
         document = st.selectbox("Choose a document", list(ready), format_func=ready.get)
-        if mode == "auth0" and is_admin:
-            show_document_access(client, workspace, document, members, user.get("user_id"))
+    if mode == "auth0" and is_admin:
+        with st.sidebar.expander("Document access"):
+            if ready:
+                st.caption("Selected: " + ready[document])
+                show_document_access(client, workspace, document, members, user.get("user_id"))
+            else:
+                st.info("Choose a ready document to manage access.")
     st.divider()
     st.header("Chat")
     if ready:
