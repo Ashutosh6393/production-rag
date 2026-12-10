@@ -46,7 +46,11 @@ try:
                         client.request("POST", "/invitations/accept", json={"secret": secret})
                     st.success("Invitation accepted.")
                 except APIError as error:
-                    st.error(str(error))
+                    if error.status == 400:
+                        st.error("The invitation could not be accepted. Check that your email is verified and "
+                                 "matches the invitation. Make sure the code is current and unused.")
+                    else:
+                        st.error(str(error))
         try:
             user = client.request("GET", "/me")
         except APIError as error:

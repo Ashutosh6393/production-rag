@@ -206,6 +206,27 @@ def test_invited_user_can_accept_before_they_have_a_workspace(monkeypatch):
     assert app.selectbox[0].options == ["New"]
 
 
+def test_rejected_invitation_shows_safe_next_steps(monkeypatch):
+    from frontend.api import APIClient, APIError
+
+    def request(self, method, path, **kwargs):
+        if path == "/invitations/accept":
+            raise APIError("The request could not be completed.", 400)
+        raise APIError("Sign in again.", 401)
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
+    app.run()
+    app.text_input(key="invitation_secret").input("fake-invitation-code")
+    app.button(key="accept_invitation").click().run()
+    assert not app.exception
+    message = app.error[0].value.lower()
+    assert "verified" in message and "email" in message and "code" in message
+    assert "fake-invitation-code" not in message
+
+
 def test_admin_can_create_an_invitation(monkeypatch):
     from frontend.api import APIClient
 
