@@ -49,6 +49,29 @@ async def enqueue_document(
     return job
 
 
+async def cancel_pending_document_jobs(session: AsyncSession, *, tenant_id: UUID, document_id: UUID) -> int:
+    """Cancel queued work for an archived document inside its archive transaction."""
+    if not session.in_transaction():
+        raise ValueError("Open a transaction before cancelling document jobs.")
+    rows = (await session.execute(
+        select(IngestionJob, DocumentVersion)
+        .join(DocumentVersion, DocumentVersion.id == IngestionJob.document_version_id)
+        .where(
+            IngestionJob.tenant_id == tenant_id,
+            IngestionJob.document_id == document_id,
+            IngestionJob.status == IngestionJobStatus.PENDING,
+        )
+        .with_for_update(of=(IngestionJob, DocumentVersion))
+    )).all()
+    for job, version in rows:
+        job.status = IngestionJobStatus.CANCELLED
+        job.completed_at = func.clock_timestamp()
+        if version.status == DocumentVersionStatus.QUEUED:
+            version.status = DocumentVersionStatus.CANCELLED
+    await session.flush()
+    return len(rows)
+
+
 
 async def claim_job(
     session: AsyncSession, *, job_id: UUID, owner: str, lease: timedelta
@@ -65,6 +88,11 @@ async def claim_job(
         update(IngestionJob)
         .where(
             IngestionJob.id == job_id,
+            select(Document.id).where(
+                Document.id == IngestionJob.document_id,
+                Document.tenant_id == IngestionJob.tenant_id,
+                Document.archived_at.is_(None),
+            ).exists(),
             IngestionJob.status == IngestionJobStatus.PENDING,
             IngestionJob.available_at <= func.clock_timestamp(),
             IngestionJob.attempt_count < IngestionJob.max_attempts,

@@ -32,11 +32,12 @@ This is a working local prototype. It has not been confirmed ready for public pr
 
 ### Operations and tests
 
-- Eight database migrations exist, through `0008_user_management`.
+- Nine database migrations exist, through `0009_document_cleanup`.
 - A background path uses jobs, an outbox (a saved list of work to send), Redis and a worker. It supports job status and some recovery and retry behavior.
 - Read-only tools report possible unused local and S3 files. They do not delete files.
+- Admins can archive documents through `DELETE /documents/{document_id}`. The watcher removes search data and stored files after active jobs end and a one-hour wait. Database history stays in place. The Streamlit screen has no archive button.
 - A GitHub Actions workflow and a non-root API/worker image exist. A previous local image check passed. Hosted deployment and the hosted workflow have not been verified in the project notes.
-- The latest full recorded test run, after read-only sharing, was **781 passed, 17 skipped** using a disposable PostgreSQL database. Ruff passed. These tests were not rerun while writing this handoff. Skipped tests include checks needing separate services or explicit live-test settings.
+- The prior full test run passed **781 tests, with 17 skipped**. During this change, the focused regression set passed **152 tests** and Ruff passed. The full suite then had **42 failures, 9 errors, 716 passed and 45 skipped**. Tokenizer data could not download because network access was unavailable. Two Compose checks could not start because Docker was missing. No PostgreSQL integration run was done for the new migration.
 
 ## What is left
 
@@ -44,7 +45,7 @@ Suggested order; priorities should be confirmed with the project owner.
 
 1. **Check the current app with two real users.** Restart the API and Streamlit so both load current code. Check the new sidebar layout, workspace rename, filenames, read-only sharing, invitation acceptance after actual email verification, and a member's question with sources. Also check removal of access and sign-out. The latest changes passed automated checks but have not been checked together in a live browser.
 2. **Refresh stale planning documents.** `Master-Project-Plan.md` contains older status and next steps. The older `PROJECT_HANDOFF.md` is historical and no longer describes the current checkout. Some entries in `implementations/completed-work.md` also describe earlier stages; later entries supersede them. Reconcile these without claiming untested work is complete.
-3. **Improve document lifecycle operations.** Design and test coordinated deletion and reprocessing across the database, stored files and Qdrant. The current unused-file reports are candidates only. They do not safely delete files. Improve interrupted-job recovery and cleanup coordination with active uploads.
+3. **Finish document lifecycle checks.** Apply migration `0009` to a disposable PostgreSQL database and verify upgrade and rollback. Run the archive and cleanup flow with local files and private S3. Reprocessing and recovery for interrupted work still need design and tests.
 4. **Improve search quality and document handling.** Evaluate answers and sources against a representative set of real documents. Improve source details and consider mixed-page OCR (text recognition), parser isolation and file security checks.
 5. **Prepare for production only when needed.** Verify hosted checks and deployment. Add backup and restore tests, appropriate access limits, monitoring, alerts, secure transport and service outage tests. Review performance with many documents: the admin access picker currently loads all document pages.
 6. **Review access for older data.** New grants are read-only; the change deliberately does not rewrite older stored grants. The latest local count found no active member with an old write or admin grant. Review any other environment before relying on that finding.

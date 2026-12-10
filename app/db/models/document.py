@@ -25,3 +25,4 @@ class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     description: Mapped[str | None] = mapped_column(Text)
     published_version_id: Mapped[UUID | None] = mapped_column(nullable=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cleanup_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

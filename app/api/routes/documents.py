@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pymupdf
-from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import exists, func, select
@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.api.access import active_membership, readable_documents
 from app.api.identity import verified_workspace
 from app.config import Settings
-from app.db.jobs import enqueue_document
+from app.db.jobs import cancel_pending_document_jobs, enqueue_document
 from app.db.lifecycle import DocumentLifecycleError, DocumentLifecycleService
 from app.db.models.document import Document
 from app.db.models.document_acl import DocumentACL
@@ -80,6 +80,19 @@ def _readable_documents(settings: Settings):
         Tenant.is_active.is_(True),
         Document.archived_at.is_(None),
         acl,
+    )
+
+
+def _manageable_documents(settings: Settings):
+    acl = exists(select(DocumentACL.id).where(
+        DocumentACL.tenant_id == Document.tenant_id,
+        DocumentACL.document_id == Document.id,
+        DocumentACL.principal_type == DocumentACLPrincipalType.USER,
+        DocumentACL.principal_id == settings.local_principal_id,
+        DocumentACL.permission == DocumentPermission.ADMIN,
+    ))
+    return select(Document).join(Tenant, Tenant.id == Document.tenant_id).where(
+        Tenant.slug == "local", Tenant.is_active.is_(True), acl,
     )
 
 
@@ -159,6 +172,51 @@ async def document_status(
     )
     return DocumentStatusResponse(document_id=document.id, title=document.title,
                                   published_version_id=document.published_version_id, latest_version=version)
+
+
+@router.delete("/documents/{document_id}", status_code=202)
+async def archive_document(document_id: UUID, request: Request, x_api_key: str = Header(default="")) -> Response:
+    """Hide a document now; the worker removes its stored data after active work ends."""
+    settings: Settings = request.app.state.settings
+    context = None
+    if settings.auth_mode == "auth0":
+        context = await verified_workspace(request)
+    else:
+        expected_key = require_local_api_key(settings)
+        if not hmac.compare_digest(x_api_key.encode("utf-8"), expected_key.encode("utf-8")):
+            raise HTTPException(status_code=401, detail="Invalid API key.")
+
+    try:
+        async with request.app.state.database.session_factory.begin() as session:
+            if context is None:
+                statement = _manageable_documents(settings)
+            else:
+                tenant = await session.scalar(
+                    select(Tenant).where(Tenant.id == context.tenant_id, Tenant.is_active.is_(True)).with_for_update()
+                )
+                member = await active_membership(session, tenant_id=context.tenant_id, user_id=context.user_id)
+                if tenant is None or member is None or member.role != "ADMIN":
+                    raise HTTPException(status_code=403, detail="Workspace access denied.")
+                acl = exists(select(DocumentACL.id).where(
+                    DocumentACL.tenant_id == Document.tenant_id,
+                    DocumentACL.document_id == Document.id,
+                    DocumentACL.principal_type == DocumentACLPrincipalType.USER,
+                    DocumentACL.principal_id == context.user_id,
+                    DocumentACL.permission.in_((DocumentPermission.READ, DocumentPermission.ADMIN)),
+                ))
+                statement = select(Document).where(Document.tenant_id == context.tenant_id, acl)
+            document = await session.scalar(
+                statement.where(Document.id == document_id).with_for_update()
+            )
+            if document is None:
+                raise HTTPException(status_code=404, detail="Document not found.")
+            if document.archived_at is None:
+                document.archived_at = func.clock_timestamp()
+                await cancel_pending_document_jobs(session, tenant_id=document.tenant_id, document_id=document.id)
+    except SQLAlchemyError:
+        logger.warning("Document archive failed: %s", document_id)
+        raise HTTPException(status_code=503, detail="Document is temporarily unavailable.") from None
+    return Response(status_code=202)
 
 
 @router.post("/documents", status_code=201, response_model=None)

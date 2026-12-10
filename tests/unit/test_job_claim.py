@@ -52,6 +52,13 @@ def test_claim_returns_none_when_no_job_can_be_claimed():
     session.commit.assert_not_awaited()
 
 
+def test_claim_refuses_jobs_for_archived_documents():
+    session = Session()
+    asyncio.run(claim_job(session, job_id=uuid4(), owner="worker", lease=timedelta(minutes=1)))
+    statement = str(session.scalar.await_args.args[0]).lower()
+    assert "documents.archived_at is null" in statement
+
+
 def test_claim_propagates_database_errors():
     session = Session()
     session.scalar.side_effect = RuntimeError("database unavailable")

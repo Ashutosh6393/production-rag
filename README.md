@@ -74,6 +74,10 @@ Send `GET /documents` with `X-API-Key` to list documents you can read. The list 
 
 Send `GET /documents/{document_id}` with the same `X-API-Key`. The response includes the title, the published version ID, and the latest version's status and filename. A document you cannot read returns not found. Storage locations and document text are not included.
 
+To archive a document, send `DELETE /documents/{document_id}` with the same API key. In Auth0 mode, send the workspace ID and a bearer token. The caller must be a workspace admin and have READ or ADMIN access. In local mode, the local principal needs ADMIN access. The API hides the document right away and returns HTTP 202. It keeps the database record for history.
+
+The watching sender must be running with `uv run python -m app.workers.dispatch --watch`. After active jobs end and one hour passes, it removes the document's search entries and stored files. Failed removals are tried again. This delay gives an old worker time to finish a search write. Apply database migrations before starting the updated app.
+
 ## Database integration tests
 
 These tests create records and require a disposable PostgreSQL database. Never point them at a database containing data you need. Apply migrations to that disposable database, then set `TEST_DATABASE_URL` to its `postgresql+asyncpg` connection URL and run:
@@ -151,6 +155,6 @@ uv run python -c "import boto3; from app.config import get_settings; s = get_set
 
 The service listens only on this computer. Docker checks whether its status address responds. This does not check bucket access or file writes. Its data stays in a Docker volume across restarts. Removing that volume deletes the stored files. This setup is for local development, not public use.
 
-The API and worker must use the same bucket and settings. Existing local documents remain local. S3 files are downloaded to a temporary directory for processing and removed afterward. If the app stops suddenly, a temporary copy can remain. A failed database save can also leave an unused local file or S3 object; automatic cleanup is not implemented yet.
+The API and worker must use the same bucket and settings. Existing local documents remain local. S3 files are downloaded to a temporary directory for processing and removed afterward. If the app stops suddenly, a temporary copy can remain. A failed database save can also leave an unused local file or S3 object; the report commands still only list those files.
 
 To list possible unused local uploads, run `uv run python -m app.storage.audit_local`. To check the configured private S3 bucket, run `uv run python -m app.storage.audit_s3`. The database and the selected storage must be available. The S3 credentials need permission to list the bucket. These commands check generated PDF, Word, text, and HTML files older than one day and do not delete anything. A file can still be in use even if it is listed, for example while an upload is waiting for its database save. Review each file before taking action.
