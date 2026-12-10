@@ -9,23 +9,25 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.routes.documents import router
 from app.config import Settings
-from app.db.models import Document
+from app.db.models import Document, DocumentVersion, DocumentVersionStatus
 
 
 class Session:
-    def __init__(self, documents=(), fail=False):
-        self.documents, self.fail = documents, fail
+    def __init__(self, documents=(), fail=False, versions=()):
+        self.documents, self.fail, self.versions = documents, fail, versions
         self.statement = None
 
     async def scalars(self, statement):
+        if statement.column_descriptions[0]["entity"] is DocumentVersion:
+            return self.versions
         self.statement = statement
         if self.fail:
             raise SQLAlchemyError("private database details")
         return self.documents
 
 
-def make_client(documents=(), fail=False):
-    session = Session(documents, fail)
+def make_client(documents=(), fail=False, versions=()):
+    session = Session(documents, fail, versions)
 
     @asynccontextmanager
     async def begin():
@@ -53,8 +55,10 @@ def test_list_returns_bounded_page_and_next_cursor():
                           headers={"X-API-Key": "test-local-api-key"})
     assert response.status_code == 200
     assert response.json() == {"documents": [
-        {"document_id": str(docs[0].id), "title": "Doc 2", "published_version_id": None},
-        {"document_id": str(docs[1].id), "title": "Doc 3", "published_version_id": None}],
+        {"document_id": str(docs[0].id), "title": "Doc 2", "published_version_id": None,
+         "original_filename": None, "status": None},
+        {"document_id": str(docs[1].id), "title": "Doc 3", "published_version_id": None,
+         "original_filename": None, "status": None}],
         "next_after": str(docs[1].id)}
     sql = str(session.statement.compile(compile_kwargs={"literal_binds": True}))
     assert "document_acls" in sql and "tenants.is_active IS true" in sql
@@ -69,6 +73,17 @@ def test_list_last_page_has_no_cursor():
     client, _ = make_client([doc])
     response = client.get("/documents?limit=2", headers={"X-API-Key": "test-local-api-key"})
     assert response.json()["next_after"] is None
+
+
+def test_list_includes_latest_filename_and_status():
+    tenant_id = uuid4()
+    doc = Document(id=uuid4(), tenant_id=tenant_id, title="Report")
+    version = DocumentVersion(tenant_id=tenant_id, document_id=doc.id, version_number=2,
+                              original_filename="Report.final.pdf", status=DocumentVersionStatus.PROCESSING)
+    client, _ = make_client([doc], versions=[version])
+    result = client.get("/documents", headers={"X-API-Key": "test-local-api-key"}).json()["documents"][0]
+    assert result["original_filename"] == "Report.final.pdf"
+    assert result["status"] == "PROCESSING"
 
 
 def test_list_rejects_bad_parameters():

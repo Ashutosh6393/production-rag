@@ -5,6 +5,18 @@ from pathlib import Path
 from streamlit.testing.v1 import AppTest
 
 
+def test_member_choices_include_later_pages():
+    from frontend.users import list_members
+
+    class Client:
+        def request(self, method, path, **kwargs):
+            if kwargs["params"].get("after"):
+                return {"members": [{"user_id": "second"}], "next_after": None}
+            return {"members": [{"user_id": "first"}], "next_after": "next"}
+
+    assert [item["user_id"] for item in list_members(Client(), "workspace")] == ["first", "second"]
+
+
 def test_screen_starts_without_project_on_python_path(tmp_path):
     script = Path(__file__).resolve().parents[2] / "frontend" / "app.py"
     code = (
@@ -121,7 +133,7 @@ def test_unready_document_is_visible_but_cannot_be_searched(monkeypatch):
     app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
     app.secrets["frontend"] = {"mode": "local", "api_url": "http://localhost:8000", "local_api_key": "test-key"}
     app.run()
-    assert any("Processing guide" in item.value for item in app.markdown)
+    assert any("Processing guide" in item.value for item in app.text)
     assert not app.selectbox
 
 
@@ -293,7 +305,9 @@ def test_document_admin_can_grant_access(monkeypatch):
     grants = []
     def request(self, method, path, **kwargs):
         if path == "/me":
-            return {"workspaces": [{"workspace_id": "one", "name": "First", "role": "MEMBER"}]}
+            return {"workspaces": [{"workspace_id": "one", "name": "First", "role": "ADMIN"}]}
+        if path == "/workspaces/one/members":
+            return {"members": [{"user_id": "12345678-1234-1234-1234-123456789abc", "email": "person@example.com", "role": "MEMBER"}], "next_after": None}
         if path == "/documents":
             return {"documents": [{"document_id": "doc-1", "title": "Guide", "published_version_id": "v1"}],
                     "next_after": None}
@@ -310,7 +324,6 @@ def test_document_admin_can_grant_access(monkeypatch):
     app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
     app.run()
     app.toggle(key="manage_access").set_value(True).run()
-    app.text_input(key="access_user_id").input("12345678-1234-1234-1234-123456789abc")
     app.button(key="grant_access").click().run()
     assert not app.exception
     assert grants == [{"permission": "READ"}]
@@ -321,7 +334,9 @@ def test_document_access_can_show_next_page(monkeypatch):
 
     def request(self, method, path, **kwargs):
         if path == "/me":
-            return {"workspaces": [{"workspace_id": "one", "name": "First", "role": "MEMBER"}]}
+            return {"workspaces": [{"workspace_id": "one", "name": "First", "role": "ADMIN"}]}
+        if path == "/workspaces/one/members":
+            return {"members": [{"user_id": "12345678-1234-1234-1234-123456789abc", "email": "person@example.com", "role": "MEMBER"}], "next_after": None}
         if path == "/documents":
             return {"documents": [{"document_id": "doc-1", "title": "Guide", "published_version_id": "v1"}],
                     "next_after": None}
@@ -350,7 +365,9 @@ def test_access_list_updates_after_grant_and_removal(monkeypatch):
     grants = []
     def request(self, method, path, **kwargs):
         if path == "/me":
-            return {"workspaces": [{"workspace_id": "one", "name": "First", "role": "MEMBER"}]}
+            return {"workspaces": [{"workspace_id": "one", "name": "First", "role": "ADMIN"}]}
+        if path == "/workspaces/one/members":
+            return {"members": [{"user_id": "12345678-1234-1234-1234-123456789abc", "email": "person@example.com", "role": "MEMBER"}], "next_after": None}
         if path == "/documents":
             return {"documents": [{"document_id": "doc-1", "title": "Guide", "published_version_id": "v1"}],
                     "next_after": None}
@@ -370,10 +387,8 @@ def test_access_list_updates_after_grant_and_removal(monkeypatch):
     app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
     app.run()
     app.toggle(key="manage_access").set_value(True).run()
-    app.text_input(key="access_user_id").input(target)
     app.button(key="grant_access").click().run()
     assert any(target in item.value for item in app.text)
-    app.text_input(key="access_user_id").input(target)
     next(button for button in app.button if button.label == "Remove access").click().run()
     assert not any(target in item.value for item in app.text)
 
@@ -403,5 +418,59 @@ def test_member_list_updates_after_removal(monkeypatch):
     next(button for button in app.button if button.label == "Remove member").click().run()
     assert not app.exception
     assert not any(select.label == "Member" for select in app.selectbox)
+
+
+def test_member_sees_filename_and_status_without_admin_controls(monkeypatch):
+    from frontend.api import APIClient
+
+    def request(self, method, path, **kwargs):
+        if path == "/me":
+            return {"user_id": "self", "workspaces": [{"workspace_id": "one", "name": "First", "role": "MEMBER"}]}
+        assert path == "/documents"
+        return {"documents": [{"document_id": "doc-1", "title": "Report", "original_filename": "Report.final.pdf",
+                               "status": "PROCESSING", "published_version_id": "v1"}], "next_after": None}
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.user = {"is_logged_in": True, "name": "Alex", "email": "alex@example.com", "tokens": {"access": "token"}}
+    app.run()
+    assert not app.exception
+    assert not app.get("file_uploader")
+    assert not app.toggle
+    assert any("Report.final.pdf" in item.value for item in app.text)
+    assert any("processing" in item.value.lower() for item in app.caption)
+    assert any("Alex" in item.value for item in app.sidebar.markdown)
+    assert any("alex@example.com" in item.value for item in app.sidebar.caption)
+
+
+def test_admin_sidebar_and_sharing_use_other_members_emails(monkeypatch):
+    from frontend.api import APIClient
+
+    target = "12345678-1234-1234-1234-123456789abc"
+    def request(self, method, path, **kwargs):
+        if path == "/me":
+            return {"user_id": "self", "workspaces": [{"workspace_id": "one", "name": "First", "role": "ADMIN"}]}
+        if path == "/workspaces/one/members":
+            return {"members": [{"user_id": "self", "email": "self@example.com", "role": "ADMIN"},
+                                {"user_id": target, "email": "other@example.com", "role": "MEMBER"}], "next_after": None}
+        if path == "/documents":
+            return {"documents": [{"document_id": "doc-1", "title": "Guide", "published_version_id": "v1"}], "next_after": None}
+        if path == "/documents/doc-1/access":
+            return {"grants": [], "next_after": None}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.user = {"is_logged_in": True, "name": "Admin", "email": "self@example.com", "tokens": {"access": "token"}}
+    app.run()
+    assert not app.exception
+    assert {"Manage people", "Members"} <= {item.label for item in app.sidebar.expander}
+    assert next(item for item in app.sidebar.selectbox if item.label == "Member").options == ["other@example.com"]
+    app.toggle(key="manage_access").set_value(True).run()
+    assert app.selectbox(key="access_user").options == ["other@example.com"]
+    assert next(item for item in app.button if item.label == "Remove member").proto.type == "primary"
+    assert next(item for item in app.button if item.label == "Remove access").proto.type == "primary"
 
 

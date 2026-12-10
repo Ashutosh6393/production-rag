@@ -51,6 +51,9 @@ def test_membership_changes_preserve_workspace_and_document_admins():
                 await change_membership(session, tenant_id=tenant.id, actor_id=admin.id, target_id=member.id,
                                         role="ADMIN", is_active=True)
                 with pytest.raises(MembershipError):
+                    await change_membership(session, tenant_id=tenant.id, actor_id=admin.id, target_id=admin.id,
+                                            role="MEMBER", is_active=True)
+                with pytest.raises(MembershipError):
                     await change_membership(session, tenant_id=tenant.id, actor_id=member.id, target_id=admin.id,
                                             role="ADMIN", is_active=False)
                 session.add(DocumentACL(tenant_id=tenant.id, document_id=document.id,

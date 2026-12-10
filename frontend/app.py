@@ -9,7 +9,7 @@ if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 from frontend.api import APIClient, APIError, upload_document
-from frontend.users import show_document_access, show_workspace_admin
+from frontend.users import list_members, show_document_access, show_workspace_admin
 
 st.set_page_config(page_title="Document search", page_icon="📄")
 st.title("Document search")
@@ -23,12 +23,17 @@ try:
     if mode == "local":
         client = APIClient(api_url, local_key=config["local_api_key"])
         workspace = None
+        is_admin = True
     else:
         if not st.user.get("is_logged_in", False):
             st.write("Sign in to access your documents.")
             if st.button("Sign in"):
                 st.login("auth0")
             st.stop()
+        if st.user.get("name"):
+            st.sidebar.markdown("**" + str(st.user.get("name")) + "**")
+        if st.user.get("email"):
+            st.sidebar.caption(st.user.get("email"))
         if st.sidebar.button("Sign out"):
             st.logout()
         token = st.user.tokens.get("access")
@@ -71,8 +76,10 @@ try:
             st.stop()
         choices = {str(item["workspace_id"]): item["name"] for item in workspaces}
         workspace = st.sidebar.selectbox("Workspace", list(choices), format_func=choices.get)
-        if next(item for item in workspaces if str(item["workspace_id"]) == workspace).get("role") == "ADMIN":
-            show_workspace_admin(client, workspace)
+        is_admin = next(item for item in workspaces if str(item["workspace_id"]) == workspace).get("role") == "ADMIN"
+        if is_admin:
+            members = list_members(client, workspace)
+            show_workspace_admin(client, workspace, user.get("user_id"), members)
 except (KeyError, ValueError):
     st.error("The frontend settings are missing or invalid. Check the setup instructions.")
     st.stop()
@@ -88,17 +95,18 @@ if st.session_state.get("document_scope") != scope:
     st.session_state.upload_job = None
     st.session_state.job_notice = None
     st.session_state.job_paused = False
-uploaded = st.file_uploader("Choose a file", type=["pdf", "docx", "txt", "html", "htm"])
-if st.button("Upload", disabled=uploaded is None):
-    try:
-        with st.spinner("Uploading and processing your document..."):
-            result = upload_document(client, uploaded.name, uploaded.getvalue(), workspace=workspace)
-        st.session_state.upload_job = result.get("job_id")
-        st.session_state.job_paused = False
-        st.session_state.job_notice = None
-        st.success("Upload received. Status: " + result["status"])
-    except (APIError, ValueError) as error:
-        st.error(str(error))
+if is_admin:
+    uploaded = st.file_uploader("Choose a file", type=["pdf", "docx", "txt", "html", "htm"])
+    if st.button("Upload", disabled=uploaded is None):
+        try:
+            with st.spinner("Uploading and processing your document..."):
+                result = upload_document(client, uploaded.name, uploaded.getvalue(), workspace=workspace)
+            st.session_state.upload_job = result.get("job_id")
+            st.session_state.job_paused = False
+            st.session_state.job_notice = None
+            st.success("Upload received. Status: " + result["status"])
+        except (APIError, ValueError) as error:
+            st.error(str(error))
 if st.session_state.get("job_notice"):
     kind, message = st.session_state.job_notice
     (st.success if kind == "success" else st.error)(message)
@@ -142,14 +150,17 @@ try:
     page = client.request("GET", "/documents", workspace=workspace, params=params)
     documents = page["documents"]
     if not documents:
-        st.info("No documents on this page. Upload one to get started.")
+        st.info("No documents on this page." + (" Upload one to get started." if is_admin else ""))
     for item in documents:
-        st.write(item["title"] + (" — ready" if item["published_version_id"] else " — not ready"))
-    ready = {item["document_id"]: item["title"] for item in documents if item["published_version_id"]}
+        name, state = st.columns([4, 1])
+        name.text(item.get("original_filename") or item["title"])
+        state.caption((item.get("status") or ("READY" if item["published_version_id"] else "NOT READY")).replace("_", " ").title())
+    ready = {item["document_id"]: item.get("original_filename") or item["title"]
+             for item in documents if item["published_version_id"]}
     if ready:
         document = st.selectbox("Choose a document", list(ready), format_func=ready.get)
-        if mode == "auth0":
-            show_document_access(client, workspace, document)
+        if mode == "auth0" and is_admin:
+            show_document_access(client, workspace, document, members, user.get("user_id"))
         question = st.text_input("Ask a question")
         if st.button("Ask", key="ask"):
             if not question.strip():

@@ -5,12 +5,26 @@ import streamlit as st
 from frontend.api import APIError
 
 
-def show_workspace_admin(client, workspace):
+def list_members(client, workspace):
+    members, after, seen = [], None, set()
+    while True:
+        params = {"after": after} if after else {}
+        page = client.request("GET", f"/workspaces/{workspace}/members", workspace=workspace, params=params)
+        members.extend(page["members"])
+        after = page["next_after"]
+        if not after:
+            return members
+        if after in seen:
+            raise APIError("Could not load all members.", 500)
+        seen.add(after)
+
+
+def show_workspace_admin(client, workspace, current_user_id, members):
     if st.session_state.get("member_scope") != workspace:
         st.session_state.member_scope = workspace
         st.session_state.member_after = None
         st.session_state.member_notice = None
-    with st.expander("Manage people"):
+    with st.sidebar.expander("Manage people"):
         if st.session_state.get("member_notice"):
             st.success(st.session_state.pop("member_notice"))
         with st.form("invite_form", clear_on_submit=True):
@@ -40,15 +54,13 @@ def show_workspace_admin(client, workspace):
                 st.error("Enter a valid invitation ID.")
             except APIError as error:
                 st.error(str(error))
+    with st.sidebar.expander("Members"):
         try:
-            params = {"after": st.session_state.member_after} if st.session_state.member_after else {}
-            page = client.request("GET", f"/workspaces/{workspace}/members", workspace=workspace, params=params)
-            members = page["members"]
-            if members:
-                choices = {m["user_id"]: m.get("email") or m.get("display_name") or m["user_id"] for m in members}
+            others = [m for m in members if m["user_id"] != current_user_id]
+            if others:
+                choices = {m["user_id"]: m.get("email") or m.get("display_name") or m["user_id"] for m in others}
                 person = st.selectbox("Member", list(choices), format_func=choices.get)
-                st.caption("User ID: " + person)
-                member = next(m for m in members if m["user_id"] == person)
+                member = next(m for m in others if m["user_id"] == person)
                 new_role = st.selectbox("Member role", ["MEMBER", "ADMIN"],
                                         index=0 if member["role"] == "MEMBER" else 1)
                 if st.button("Save member role"):
@@ -56,22 +68,18 @@ def show_workspace_admin(client, workspace):
                                    json={"role": new_role, "is_active": True})
                     st.session_state.member_notice = "Member updated."
                     st.rerun()
-                if st.button("Remove member"):
+                if st.button("Remove member", type="primary"):
                     client.request("PATCH", f"/workspaces/{workspace}/members/{person}", workspace=workspace,
                                    json={"role": member["role"], "is_active": False})
                     st.session_state.member_notice = "Member removed."
                     st.rerun()
-            if page["next_after"] and st.button("Next members"):
-                st.session_state.member_after = page["next_after"]
-                st.rerun()
-            if st.session_state.member_after and st.button("First members"):
-                st.session_state.member_after = None
-                st.rerun()
+            else:
+                st.caption("No other members yet.")
         except APIError as error:
             st.error(str(error))
 
 
-def show_document_access(client, workspace, document):
+def show_document_access(client, workspace, document, members, current_user_id):
     if not st.toggle("Manage document access", key="manage_access"):
         return
     try:
@@ -93,11 +101,16 @@ def show_document_access(client, workspace, document):
         if st.session_state.access_after and st.button("First access page"):
             st.session_state.access_after = None
             st.rerun()
+        choices = {m["user_id"]: m.get("email") or m.get("display_name") or m["user_id"]
+                   for m in members if m["user_id"] != current_user_id}
+        if not choices:
+            st.info("There are no other members to share with.")
+            return
         with st.form("access_form", clear_on_submit=True):
-            user_id = st.text_input("User ID", key="access_user_id")
+            user_id = st.selectbox("Member email", list(choices), format_func=choices.get, key="access_user")
             permission = st.selectbox("Permission", ["READ", "WRITE", "ADMIN"])
             grant = st.form_submit_button("Save access", key="grant_access")
-            remove = st.form_submit_button("Remove access")
+            remove = st.form_submit_button("Remove access", type="primary")
         if grant or remove:
             target = str(UUID(user_id))
             path = f"/documents/{document}/access/{target}"

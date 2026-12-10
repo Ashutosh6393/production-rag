@@ -27,11 +27,7 @@ async def list_document_access(
     actor = await active_membership(session, tenant_id=tenant_id, user_id=actor_id)
     document = await session.scalar(select(Document).where(Document.id == document_id, Document.tenant_id == tenant_id,
         Document.archived_at.is_(None)))
-    admin = await session.scalar(select(exists(select(DocumentACL.id).where(
-        DocumentACL.tenant_id == tenant_id, DocumentACL.document_id == document_id,
-        DocumentACL.principal_type == DocumentACLPrincipalType.USER, DocumentACL.principal_id == actor_id,
-        DocumentACL.permission == DocumentPermission.ADMIN))))
-    if actor is None or document is None or not admin:
+    if actor is None or actor.role != "ADMIN" or document is None:
         raise SharingError("Document access cannot be read.")
     statement = (select(DocumentACL, User)
         .join(User, User.id == DocumentACL.principal_id)
@@ -59,11 +55,8 @@ async def set_document_access(
         Document.archived_at.is_(None)).with_for_update())
     actor = await active_membership(session, tenant_id=tenant_id, user_id=actor_id)
     target = await active_membership(session, tenant_id=tenant_id, user_id=target_id)
-    actor_admin = await session.scalar(select(exists(select(DocumentACL.id).where(
-        DocumentACL.tenant_id == tenant_id, DocumentACL.document_id == document_id,
-        DocumentACL.principal_type == DocumentACLPrincipalType.USER, DocumentACL.principal_id == actor_id,
-        DocumentACL.permission == DocumentPermission.ADMIN))))
-    if tenant is None or document is None or actor is None or not actor_admin or (permission is not None and target is None):
+    if (tenant is None or document is None or actor is None or actor.role != "ADMIN"
+            or (permission is not None and target is None)):
         raise SharingError("Document access cannot be changed.")
     target_grants = list(await session.scalars(select(DocumentACL).where(
         DocumentACL.tenant_id == tenant_id, DocumentACL.document_id == document_id,

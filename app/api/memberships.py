@@ -33,7 +33,8 @@ async def change_membership(
     target = await session.scalar(select(WorkspaceMembership).where(
         WorkspaceMembership.tenant_id == tenant_id, WorkspaceMembership.user_id == target_id).with_for_update())
     target_user = await session.scalar(select(User).where(User.id == target_id))
-    if tenant is None or actor is None or actor.role != "ADMIN" or target is None or target_user is None:
+    if (tenant is None or actor is None or actor.role != "ADMIN" or target is None or target_user is None
+            or actor_id == target_id):
         raise MembershipError("Membership cannot be changed.")
     if is_active and not target_user.is_active:
         raise MembershipError("Membership cannot be changed.")

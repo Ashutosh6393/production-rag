@@ -10,7 +10,7 @@ import pymupdf
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.access import active_membership, readable_documents
@@ -51,6 +51,8 @@ class DocumentListItem(BaseModel):
     document_id: UUID
     title: str
     published_version_id: UUID | None
+    original_filename: str | None = None
+    status: str | None = None
 
 
 class DocumentListResponse(BaseModel):
@@ -99,12 +101,24 @@ async def list_documents(
     try:
         async with request.app.state.database.session_factory.begin() as session:
             rows = list(await session.scalars(statement.order_by(Document.id).limit(limit + 1)))
+            page = rows[:limit]
+            versions = []
+            if page:
+                ranked = (select(DocumentVersion.id, func.row_number().over(
+                    partition_by=DocumentVersion.document_id, order_by=DocumentVersion.version_number.desc()).label("rank"))
+                    .where(DocumentVersion.tenant_id == page[0].tenant_id,
+                           DocumentVersion.document_id.in_([item.id for item in page])).subquery())
+                versions = list(await session.scalars(
+                    select(DocumentVersion).join(ranked, ranked.c.id == DocumentVersion.id).where(ranked.c.rank == 1)
+                ))
     except SQLAlchemyError as error:
         logger.warning("Document list failed: %s", type(error).__name__)
         raise HTTPException(status_code=503, detail="Document list is temporarily unavailable.") from None
-    page = rows[:limit]
+    latest = {version.document_id: version for version in versions}
     return DocumentListResponse(
-        documents=[DocumentListItem(document_id=row.id, title=row.title, published_version_id=row.published_version_id)
+        documents=[DocumentListItem(document_id=row.id, title=row.title, published_version_id=row.published_version_id,
+                     original_filename=latest[row.id].original_filename if row.id in latest else None,
+                     status=latest[row.id].status.value if row.id in latest else None)
                    for row in page],
         next_after=page[-1].id if len(rows) > limit else None,
     )
@@ -157,6 +171,13 @@ async def upload_document(
     context = None
     if settings.auth_mode == "auth0":
         context = await verified_workspace(request)
+        try:
+            async with request.app.state.database.session_factory.begin() as session:
+                member = await active_membership(session, tenant_id=context.tenant_id, user_id=context.user_id)
+                if member is None or member.role != "ADMIN":
+                    raise HTTPException(status_code=403, detail="Workspace access denied.")
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="Workspace is temporarily unavailable.") from None
     else:
         expected_key = require_local_api_key(settings)
         if not hmac.compare_digest(x_api_key.encode("utf-8"), expected_key.encode("utf-8")):
@@ -252,8 +273,8 @@ async def upload_document(
             else:
                 tenant = await session.scalar(select(Tenant).where(Tenant.id == context.tenant_id,
                     Tenant.is_active.is_(True)).with_for_update())
-                if tenant is None or await active_membership(session, tenant_id=context.tenant_id,
-                                                               user_id=context.user_id) is None:
+                member = await active_membership(session, tenant_id=context.tenant_id, user_id=context.user_id)
+                if tenant is None or member is None or member.role != "ADMIN":
                     raise HTTPException(status_code=403, detail="Workspace access denied.")
 
             document = Document(tenant_id=tenant.id, title=title)

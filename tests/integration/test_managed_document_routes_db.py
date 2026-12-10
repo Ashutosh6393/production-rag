@@ -48,7 +48,7 @@ def test_managed_document_routes_enforce_workspace_and_user(tmp_path, monkeypatc
                 await session.flush()
                 tenant_ids, user_ids = [item.id for item in tenants], [item.id for item in users]
                 docs = [Document(tenant_id=tenant.id, title=f"Doc {i}") for i, tenant in enumerate(tenants)]
-                session.add_all([*docs, *(WorkspaceMembership(tenant_id=t.id, user_id=u.id, role="MEMBER")
+                session.add_all([*docs, *(WorkspaceMembership(tenant_id=t.id, user_id=u.id, role="ADMIN")
                                                for t, u in zip(tenants, users, strict=True))])
                 session.add(WorkspaceMembership(tenant_id=tenants[0].id, user_id=users[1].id, role="MEMBER"))
                 await session.flush()
@@ -96,8 +96,13 @@ def test_managed_document_routes_enforce_workspace_and_user(tmp_path, monkeypatc
                 assert (await client.get("/documents", headers={"Authorization": "Bearer valid"})).status_code == 400
                 listing = await client.get("/documents", headers=headers)
                 assert listing.status_code == 200 and [d["document_id"] for d in listing.json()["documents"]] == [str(doc_ids[0])]
+                assert listing.json()["documents"][0]["original_filename"] == "a.pdf"
+                assert listing.json()["documents"][0]["status"] == "READY"
                 other_headers = headers | {"Authorization": "Bearer other"}
                 assert (await client.get("/documents", headers=other_headers)).json()["documents"] == []
+                forbidden_upload = await client.post("/documents", headers=other_headers | {
+                    "X-Filename": "member.txt", "Content-Type": "text/plain"}, content=b"hello")
+                assert forbidden_upload.status_code == 403
                 assert (await client.get(f"/documents/{doc_ids[0]}", headers=other_headers)).status_code == 404
                 assert (await client.get(f"/documents/{doc_ids[1]}", headers=headers)).status_code == 404
                 assert (await client.get(f"/jobs/{job_ids[1]}", headers=headers)).status_code == 404
@@ -108,6 +113,20 @@ def test_managed_document_routes_enforce_workspace_and_user(tmp_path, monkeypatc
                 upload = await client.post("/documents", headers=headers | {"X-Filename": "a.txt", "Content-Type": "text/plain"},
                                            content=b"hello")
                 assert upload.status_code == 202
+
+                class DemoteDuringUpload(httpx.AsyncByteStream):
+                    async def __aiter__(self):
+                        async with factory.begin() as session:
+                            member = await session.scalar(select(WorkspaceMembership).where(
+                                WorkspaceMembership.tenant_id == tenant_ids[0], WorkspaceMembership.user_id == user_ids[0]))
+                            member.role = "MEMBER"
+                        yield b"hello"
+
+                files_before = set(tmp_path.iterdir())
+                changed_role_upload = await client.post("/documents", headers=headers | {
+                    "X-Filename": "late.txt", "Content-Type": "text/plain"}, content=DemoteDuringUpload())
+                assert changed_role_upload.status_code == 403
+                assert set(tmp_path.iterdir()) == files_before
                 async with factory.begin() as session:
                     grant = await session.scalar(select(DocumentACL).where(DocumentACL.document_id == UUID(upload.json()["document_id"])))
                     assert grant.principal_id == user_ids[0] and grant.permission is DocumentPermission.ADMIN

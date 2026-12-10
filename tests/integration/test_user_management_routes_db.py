@@ -49,6 +49,8 @@ def test_member_and_document_access_routes_enforce_admin_rights():
                 doc_id = doc.id
                 session.add(DocumentACL(tenant_id=tenant_id, document_id=doc_id, principal_type=DocumentACLPrincipalType.USER,
                                         principal_id=user_ids[0], permission=DocumentPermission.ADMIN))
+                session.add(DocumentACL(tenant_id=tenant_id, document_id=doc_id, principal_type=DocumentACLPrincipalType.USER,
+                                        principal_id=user_ids[1], permission=DocumentPermission.ADMIN))
             app = FastAPI()
             app.include_router(router)
             app.state.database = SimpleNamespace(session_factory=factory)
@@ -63,6 +65,11 @@ def test_member_and_document_access_routes_enforce_admin_rights():
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 members_path = f"/workspaces/{tenant_id}/members"
                 assert (await client.get(members_path, headers=member)).status_code == 403
+                assert (await client.get(f"/documents/{doc_id}/access", headers=member)).status_code == 404
+                assert (await client.delete(f"/documents/{doc_id}/access/{user_ids[0]}", headers=member)).status_code == 404
+                async with factory.begin() as session:
+                    await session.execute(delete(DocumentACL).where(DocumentACL.document_id == doc_id,
+                                                                    DocumentACL.principal_id == user_ids[1]))
                 response = await client.get(members_path + "?limit=1", headers=admin)
                 assert response.status_code == 200 and len(response.json()["members"]) == 1
                 assert response.json()["next_after"] is not None
@@ -79,7 +86,7 @@ def test_member_and_document_access_routes_enforce_admin_rights():
                 assert (await client.patch(f"{members_path}/{user_ids[1]}", headers=admin,
                                            json={"role": "ADMIN", "is_active": True})).status_code == 200
                 access = f"/documents/{doc_id}/access"
-                assert (await client.get(access, headers=member)).status_code == 404
+                assert (await client.get(access, headers=member)).status_code == 200
                 assert (await client.delete(f"{access}/{user_ids[0]}", headers=admin)).status_code == 404
                 assert (await client.put(f"{access}/{user_ids[1]}", headers=admin,
                                         json={"permission": "ADMIN"})).status_code == 204
