@@ -36,6 +36,9 @@ try:
             st.error("Sign-in did not provide an access token. Please sign in again.")
             st.stop()
         client = APIClient(api_url, token=token)
+        if st.user.get("email_verified") is False:
+            st.warning("Please verify your email using the message from Auth0. "
+                       "After verifying, sign out and sign in again to refresh your account status.")
         with st.expander("Accept an invitation"):
             with st.form("accept_form", clear_on_submit=True):
                 secret = st.text_input("Invitation code", type="password", key="invitation_secret")
@@ -47,8 +50,12 @@ try:
                     st.success("Invitation accepted.")
                 except APIError as error:
                     if error.status == 400:
-                        st.error("The invitation could not be accepted. Check that your email is verified and "
-                                 "matches the invitation. Make sure the code is current and unused.")
+                        if st.user.get("email_verified") is False:
+                            st.error("Your email is not verified in this sign-in session. Open the verification "
+                                     "email, then sign out and sign in again. Check that your invitation code is current.")
+                        else:
+                            st.error("The invitation could not be accepted. Check that your email is verified and "
+                                     "matches the invitation. Make sure the code is current and unused.")
                     else:
                         st.error(str(error))
         try:
