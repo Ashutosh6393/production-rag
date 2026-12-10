@@ -440,7 +440,7 @@ def test_member_sees_filename_and_status_without_admin_controls(monkeypatch):
     assert not app.toggle
     assert any("Report.final.pdf" in item.value for item in app.text)
     assert any("processing" in item.value.lower() for item in app.caption)
-    assert any("Alex" in item.value for item in app.sidebar.markdown)
+    assert not any("Alex" in item.value for item in app.sidebar.markdown)
     assert any("alex@example.com" in item.value for item in app.sidebar.caption)
 
 

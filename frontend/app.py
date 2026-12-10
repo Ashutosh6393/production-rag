@@ -30,8 +30,6 @@ try:
             if st.button("Sign in"):
                 st.login("auth0")
             st.stop()
-        if st.user.get("name"):
-            st.sidebar.markdown("**" + str(st.user.get("name")) + "**")
         if st.user.get("email"):
             st.sidebar.caption(st.user.get("email"))
         if st.sidebar.button("Sign out"):
