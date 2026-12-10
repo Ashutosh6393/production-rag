@@ -110,8 +110,12 @@ def show_document_access(client, workspace, document, members, current_user_id):
         params = {"after": st.session_state.access_after} if st.session_state.access_after else {}
         page = client.request("GET", f"/documents/{document}/access", workspace=workspace, params=params)
         st.write("People with access")
+        emails = {member["user_id"]: member.get("email") for member in members}
         for grant in page["grants"]:
-            st.text(f"{grant.get('display_name') or grant['user_id']}: {grant['permission']}")
+            email = emails.get(grant["user_id"])
+            if not email and grant["user_id"] == current_user_id:
+                email = st.user.get("email")
+            st.text(f"{email or 'Email unavailable'}: {grant['permission']}")
         if page["next_after"] and st.button("Next access page"):
             st.session_state.access_after = page["next_after"]
             st.rerun()

@@ -340,7 +340,8 @@ def test_document_access_can_show_next_page(monkeypatch):
         if path == "/me":
             return {"workspaces": [{"workspace_id": "one", "name": "First", "role": "ADMIN"}]}
         if path == "/workspaces/one/members":
-            return {"members": [{"user_id": "12345678-1234-1234-1234-123456789abc", "email": "person@example.com", "role": "MEMBER"}], "next_after": None}
+            return {"members": [{"user_id": "first", "email": "first@example.com", "role": "MEMBER"},
+                                {"user_id": "second", "email": "second@example.com", "role": "MEMBER"}], "next_after": None}
         if path == "/documents":
             return {"documents": [{"document_id": "doc-1", "title": "Guide", "published_version_id": "v1"}],
                     "next_after": None}
@@ -359,7 +360,7 @@ def test_document_access_can_show_next_page(monkeypatch):
     next_button = next(button for button in app.button if button.label == "Next access page")
     next_button.click().run()
     assert not app.exception
-    assert any("second" in item.value for item in app.text)
+    assert any("second@example.com" in item.value for item in app.text)
 
 
 def test_access_list_updates_after_grant_and_removal(monkeypatch):
@@ -392,9 +393,9 @@ def test_access_list_updates_after_grant_and_removal(monkeypatch):
     app.run()
     app.sidebar.selectbox(key="access_document").select("doc-1").run()
     app.button(key="grant_access").click().run()
-    assert any(target in item.value for item in app.text)
+    assert any("person@example.com" in item.value for item in app.text)
     next(button for button in app.button if button.label == "Remove access").click().run()
-    assert not any(target in item.value for item in app.text)
+    assert not any("person@example.com" in item.value for item in app.text)
 
 
 def test_member_list_updates_after_removal(monkeypatch):
@@ -540,5 +541,35 @@ def test_admin_selects_access_document_separately_from_chat(monkeypatch):
     picker.select("doc-2").run()
     assert requested[-1] == "/documents/doc-2/access"
     assert next(item for item in app.main.selectbox if item.label == "Choose a document").value == "doc-1"
+
+
+def test_document_access_list_shows_emails_not_ids(monkeypatch):
+    from frontend.api import APIClient
+
+    def request(self, method, path, **kwargs):
+        if path == "/me":
+            return {"user_id": "self", "workspaces": [{"workspace_id": "one", "name": "First", "role": "ADMIN"}]}
+        if path == "/workspaces/one/members":
+            return {"members": [{"user_id": "self", "email": None, "role": "ADMIN"},
+                                {"user_id": "other", "email": "person@example.com", "role": "MEMBER"},
+                                {"user_id": "missing", "email": None, "role": "MEMBER"}], "next_after": None}
+        if path == "/documents":
+            return {"documents": [{"document_id": "doc-1", "title": "Guide", "published_version_id": "v1"}], "next_after": None}
+        if path == "/documents/doc-1/access":
+            return {"grants": [{"user_id": "self", "permission": "ADMIN"}, {"user_id": "other", "permission": "READ"},
+                               {"user_id": "missing", "permission": "READ"}], "next_after": None}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.user = {"is_logged_in": True, "email": "admin@example.com", "tokens": {"access": "token"}}
+    app.run()
+    app.sidebar.selectbox(key="access_document").select("doc-1").run()
+    rows = [item.value for item in app.sidebar.text]
+    assert "admin@example.com: ADMIN" in rows
+    assert "person@example.com: READ" in rows
+    assert "Email unavailable: READ" in rows
+    assert not any("other:" in row or "missing:" in row for row in rows)
 
 
