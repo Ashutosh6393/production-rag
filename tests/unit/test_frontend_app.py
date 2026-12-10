@@ -1,4 +1,21 @@
+import subprocess
+import sys
+from pathlib import Path
+
 from streamlit.testing.v1 import AppTest
+
+
+def test_screen_starts_without_project_on_python_path(tmp_path):
+    script = Path(__file__).resolve().parents[2] / "frontend" / "app.py"
+    code = (
+        "from streamlit.testing.v1 import AppTest; "
+        f"a=AppTest.from_file({str(script)!r}, default_timeout=30); "
+        "a.secrets['frontend']={'mode':'auth0','api_url':'https://api.example'}; "
+        "a.run(); assert not a.exception, str(a.exception)"
+    )
+    result = subprocess.run([sys.executable, "-I", "-c", code], cwd=tmp_path, capture_output=True, text=True,
+                            timeout=60, check=False)
+    assert result.returncode == 0, result.stderr
 
 
 def test_signed_out_user_sees_sign_in():
