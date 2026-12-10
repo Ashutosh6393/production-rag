@@ -165,11 +165,27 @@ try:
         document = st.selectbox("Choose a document", list(ready), format_func=ready.get)
     if mode == "auth0" and is_admin:
         with st.sidebar.expander("Document access"):
-            if ready:
-                st.caption("Selected: " + ready[document])
-                show_document_access(client, workspace, document, members, user.get("user_id"))
+            # Access management includes documents beyond the current list page.
+            access_page = page if not st.session_state.document_after else client.request(
+                "GET", "/documents", workspace=workspace, params={})
+            access_documents = list(access_page["documents"])
+            seen = set()
+            while access_page["next_after"]:
+                cursor = access_page["next_after"]
+                if cursor in seen:
+                    raise APIError("Could not load all documents.")
+                seen.add(cursor)
+                access_page = client.request("GET", "/documents", workspace=workspace, params={"after": cursor})
+                access_documents.extend(access_page["documents"])
+            access_choices = {item["document_id"]: item.get("original_filename") or item["title"]
+                              for item in access_documents}
+            if access_choices:
+                access_document = st.selectbox("Document", list(access_choices), format_func=access_choices.get,
+                                               key="access_document", index=None, placeholder="Choose a document")
+                if access_document:
+                    show_document_access(client, workspace, access_document, members, user.get("user_id"))
             else:
-                st.info("Choose a ready document to manage access.")
+                st.info("No documents to manage yet.")
     st.divider()
     st.header("Chat")
     if ready:

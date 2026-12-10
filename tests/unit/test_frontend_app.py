@@ -327,7 +327,7 @@ def test_document_admin_can_grant_access(monkeypatch):
     app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
     app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
     app.run()
-    app.toggle(key="manage_access").set_value(True).run()
+    app.sidebar.selectbox(key="access_document").select("doc-1").run()
     app.button(key="grant_access").click().run()
     assert not app.exception
     assert grants == [{"permission": "READ"}]
@@ -355,7 +355,7 @@ def test_document_access_can_show_next_page(monkeypatch):
     app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
     app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
     app.run()
-    app.toggle(key="manage_access").set_value(True).run()
+    app.sidebar.selectbox(key="access_document").select("doc-1").run()
     next_button = next(button for button in app.button if button.label == "Next access page")
     next_button.click().run()
     assert not app.exception
@@ -390,7 +390,7 @@ def test_access_list_updates_after_grant_and_removal(monkeypatch):
     app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
     app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
     app.run()
-    app.toggle(key="manage_access").set_value(True).run()
+    app.sidebar.selectbox(key="access_document").select("doc-1").run()
     app.button(key="grant_access").click().run()
     assert any(target in item.value for item in app.text)
     next(button for button in app.button if button.label == "Remove access").click().run()
@@ -475,8 +475,8 @@ def test_admin_sidebar_and_sharing_use_other_members_emails(monkeypatch):
     assert {"Manage people", "Members"} <= {item.label for item in app.sidebar.expander}
     assert next(item for item in app.sidebar.selectbox if item.label == "Member").options == ["other@example.com"]
     assert any(item.label == "Document access" for item in app.sidebar.expander)
-    assert app.sidebar.toggle(key="manage_access")
-    app.toggle(key="manage_access").set_value(True).run()
+    assert not app.sidebar.toggle
+    app.sidebar.selectbox(key="access_document").select("doc-1").run()
     assert app.sidebar.selectbox(key="access_user").options == ["other@example.com"]
     assert next(item for item in app.button if item.label == "Remove member").proto.type == "primary"
     assert next(item for item in app.button if item.label == "Remove access").proto.type == "primary"
@@ -507,5 +507,38 @@ def test_admin_can_rename_workspace(monkeypatch):
     app.button(key="save_workspace_name").click().run()
     assert not app.exception
     assert app.selectbox[0].options == ["New name"]
+
+
+def test_admin_selects_access_document_separately_from_chat(monkeypatch):
+    from frontend.api import APIClient
+
+    requested = []
+    def request(self, method, path, **kwargs):
+        if path == "/me":
+            return {"user_id": "self", "workspaces": [{"workspace_id": "one", "name": "First", "role": "ADMIN"}]}
+        if path == "/workspaces/one/members":
+            return {"members": [], "next_after": None}
+        if path == "/documents":
+            if kwargs.get("params", {}).get("after"):
+                return {"documents": [{"document_id": "doc-2", "title": "Second", "original_filename": "Second.pdf",
+                                       "published_version_id": None}], "next_after": None}
+            return {"documents": [{"document_id": "doc-1", "title": "First", "original_filename": "First.pdf",
+                                   "published_version_id": "v1"}], "next_after": "next"}
+        if path.startswith("/documents/") and path.endswith("/access"):
+            requested.append(path)
+            return {"grants": [], "next_after": None}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.user = {"is_logged_in": True, "tokens": {"access": "token"}}
+    app.run()
+    assert not app.sidebar.toggle
+    picker = app.sidebar.selectbox(key="access_document")
+    assert picker.options == ["First.pdf", "Second.pdf"]
+    picker.select("doc-2").run()
+    assert requested[-1] == "/documents/doc-2/access"
+    assert next(item for item in app.main.selectbox if item.label == "Choose a document").value == "doc-1"
 
 

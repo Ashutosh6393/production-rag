@@ -99,8 +99,6 @@ def show_workspace_admin(client, workspace, current_user_id, members, workspace_
 
 
 def show_document_access(client, workspace, document, members, current_user_id):
-    if not st.toggle("Manage document access", key="manage_access"):
-        return
     try:
         scope = (workspace, document)
         if st.session_state.get("access_scope") != scope:
