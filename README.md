@@ -5,7 +5,7 @@ Local PDF, Word, text, and HTML search and retrieval prototype.
 ## Start the local services
 
 1. Install Python 3.13 and `uv`, then install project dependencies with `uv sync`.
-2. Copy `.env.example` to `.env`. Set `LOCAL_API_KEY` to a private random value and add your OpenAI key as `OPENAI_API_KEY`.
+2. Copy `.env.example` to `.env`. Add your OpenAI key as `OPENAI_API_KEY`. For local-only access, set `LOCAL_API_KEY` to a private random value. For separate accounts, use the managed sign-in settings below instead.
 3. Start PostgreSQL, Qdrant, and Redis with `docker compose up -d`.
 4. Start the API with `uv run python -m app.api`.
 5. Open `http://127.0.0.1:8000/health` for process status or `/health/ready` for service status.
@@ -16,11 +16,11 @@ PostgreSQL, Qdrant, and Redis ports are bound to this computer only. Their data 
 
 ## Start the Streamlit screen
 
-Copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml`. For local development, set `local_api_key` to the same private value as `LOCAL_API_KEY` in `.env`. Start the API, then run `uv run streamlit run frontend/app.py --server.address 127.0.0.1`. Open `http://localhost:8501`. Local-key mode is only for a private local app, not shared access.
+If `.streamlit/secrets.toml` does not exist, copy `.streamlit/secrets.toml.example` to that path and configure one sign-in mode. For local development, set `local_api_key` to the same private value as `LOCAL_API_KEY` in `.env`. Start the API, then run `uv run streamlit run frontend/app.py --server.address 127.0.0.1`. Open `http://localhost:8501`. Local-key mode is only for a private local app, not shared access.
 
 The screen can list documents, upload supported files, check a background upload, and ask questions about one ready document. It shows a message while an upload or answer is running. If a file has a non-ASCII name, rename it before uploading.
 
-For Auth0, use a rotated client secret and a new random cookie secret. Put them privately in `.streamlit/secrets.toml` using the example settings. Add `http://localhost:8501/oauth2callback` to the Auth0 application's allowed callback URLs and `http://localhost:8501` to its allowed logout URLs. Set both the screen and API to Auth0 mode as described below. The real Auth0 sign-in flow has not yet been checked. Do not commit `secrets.toml` or share its contents.
+For Auth0, use a rotated client secret and a new random cookie secret. Put them privately in `.streamlit/secrets.toml` using the example settings. Put the API audience under `authorize_params`, as shown in the example. Add `http://localhost:8501/oauth2callback` to the Auth0 application's allowed callback URLs and `http://localhost:8501` to its allowed logout URLs. Set both the screen and API to Auth0 mode as described below. A real admin sign-in has been checked; the two-user flow remains to be checked. Do not commit `secrets.toml` or share its contents.
 
 In Auth0 mode, signed-in people can accept invitation codes. Workspace admins can create or cancel invitations and change members. Document admins can manage access to a selected document. Invitation codes are shown once; share them privately. These controls have automated checks but have not yet been checked with two real Auth0 accounts.
 
