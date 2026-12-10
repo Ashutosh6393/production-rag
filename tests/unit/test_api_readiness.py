@@ -47,6 +47,7 @@ class FakeQdrant:
 
 def _use_fake_services(monkeypatch, database: FakeDatabase, qdrant: FakeQdrant, *, background=False) -> None:
     settings = Settings(
+        _env_file=None,
         database_url="postgresql+asyncpg://user:pass@localhost:5432/test",
         local_api_key="readiness-test-key",
         background_processing_enabled=background,
@@ -173,6 +174,7 @@ def test_readiness_times_out_and_closes_a_stalled_redis_client(monkeypatch) -> N
 def test_startup_closes_database_if_qdrant_client_cannot_start(monkeypatch) -> None:
     database = FakeDatabase()
     settings = Settings(
+        _env_file=None,
         database_url="postgresql+asyncpg://user:pass@localhost:5432/test",
         local_api_key="readiness-test-key",
     )
@@ -194,7 +196,7 @@ def test_startup_reports_missing_database_url(monkeypatch) -> None:
     monkeypatch.setattr(
         api_app,
         "get_settings",
-        lambda: Settings(database_url=None, local_api_key="readiness-test-key"),
+        lambda: Settings(_env_file=None, database_url=None, local_api_key="readiness-test-key"),
     )
 
     with pytest.raises(DatabaseConfigurationError, match="DATABASE_URL is required"), TestClient(api_app.app):

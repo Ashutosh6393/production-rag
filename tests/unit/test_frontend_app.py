@@ -288,3 +288,65 @@ def test_document_access_can_show_next_page(monkeypatch):
     assert any("second" in item.value for item in app.text)
 
 
+def test_access_list_updates_after_grant_and_removal(monkeypatch):
+    from frontend.api import APIClient
+
+    target = "12345678-1234-1234-1234-123456789abc"
+    grants = []
+    def request(self, method, path, **kwargs):
+        if path == "/me":
+            return {"workspaces": [{"workspace_id": "one", "name": "First", "role": "MEMBER"}]}
+        if path == "/documents":
+            return {"documents": [{"document_id": "doc-1", "title": "Guide", "published_version_id": "v1"}],
+                    "next_after": None}
+        if path == "/documents/doc-1/access":
+            return {"grants": list(grants), "next_after": None}
+        if path == f"/documents/doc-1/access/{target}":
+            if method == "PUT":
+                grants.append({"user_id": target, "permission": "READ"})
+            else:
+                grants.clear()
+            return None
+        raise AssertionError(path)
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
+    app.run()
+    app.toggle(key="manage_access").set_value(True).run()
+    app.text_input(key="access_user_id").input(target)
+    app.button(key="grant_access").click().run()
+    assert any(target in item.value for item in app.text)
+    app.text_input(key="access_user_id").input(target)
+    next(button for button in app.button if button.label == "Remove access").click().run()
+    assert not any(target in item.value for item in app.text)
+
+
+def test_member_list_updates_after_removal(monkeypatch):
+    from frontend.api import APIClient
+
+    members = [{"user_id": "person-1", "email": "person@example.com", "role": "MEMBER"}]
+    def request(self, method, path, **kwargs):
+        if path == "/me":
+            return {"workspaces": [{"workspace_id": "one", "name": "First", "role": "ADMIN"}]}
+        if path == "/workspaces/one/members" and method == "GET":
+            return {"members": list(members), "next_after": None}
+        if path == "/workspaces/one/members/person-1" and method == "PATCH":
+            assert kwargs["json"]["is_active"] is False
+            members.clear()
+            return {"status": "updated"}
+        if path == "/documents":
+            return {"documents": [], "next_after": None}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
+    app.run()
+    next(button for button in app.button if button.label == "Remove member").click().run()
+    assert not app.exception
+    assert not any(select.label == "Member" for select in app.selectbox)
+
+

@@ -6,7 +6,13 @@ from frontend.api import APIError
 
 
 def show_workspace_admin(client, workspace):
+    if st.session_state.get("member_scope") != workspace:
+        st.session_state.member_scope = workspace
+        st.session_state.member_after = None
+        st.session_state.member_notice = None
     with st.expander("Manage people"):
+        if st.session_state.get("member_notice"):
+            st.success(st.session_state.pop("member_notice"))
         with st.form("invite_form", clear_on_submit=True):
             email = st.text_input("Email address", key="invite_email")
             role = st.selectbox("Invitation role", ["MEMBER", "ADMIN"])
@@ -35,9 +41,6 @@ def show_workspace_admin(client, workspace):
             except APIError as error:
                 st.error(str(error))
         try:
-            if st.session_state.get("member_scope") != workspace:
-                st.session_state.member_scope = workspace
-                st.session_state.member_after = None
             params = {"after": st.session_state.member_after} if st.session_state.member_after else {}
             page = client.request("GET", f"/workspaces/{workspace}/members", workspace=workspace, params=params)
             members = page["members"]
@@ -51,11 +54,13 @@ def show_workspace_admin(client, workspace):
                 if st.button("Save member role"):
                     client.request("PATCH", f"/workspaces/{workspace}/members/{person}", workspace=workspace,
                                    json={"role": new_role, "is_active": True})
-                    st.success("Member updated.")
+                    st.session_state.member_notice = "Member updated."
+                    st.rerun()
                 if st.button("Remove member"):
                     client.request("PATCH", f"/workspaces/{workspace}/members/{person}", workspace=workspace,
                                    json={"role": member["role"], "is_active": False})
-                    st.success("Member removed.")
+                    st.session_state.member_notice = "Member removed."
+                    st.rerun()
             if page["next_after"] and st.button("Next members"):
                 st.session_state.member_after = page["next_after"]
                 st.rerun()
@@ -74,6 +79,9 @@ def show_document_access(client, workspace, document):
         if st.session_state.get("access_scope") != scope:
             st.session_state.access_scope = scope
             st.session_state.access_after = None
+            st.session_state.access_notice = None
+        if st.session_state.get("access_notice"):
+            st.success(st.session_state.pop("access_notice"))
         params = {"after": st.session_state.access_after} if st.session_state.access_after else {}
         page = client.request("GET", f"/documents/{document}/access", workspace=workspace, params=params)
         st.write("People with access")
@@ -97,7 +105,8 @@ def show_document_access(client, workspace, document):
                 client.request("PUT", path, workspace=workspace, json={"permission": permission})
             else:
                 client.request("DELETE", path, workspace=workspace)
-            st.success("Document access updated.")
+            st.session_state.access_notice = "Document access updated."
+            st.rerun()
     except ValueError:
         st.error("Enter a valid user ID.")
     except APIError as error:

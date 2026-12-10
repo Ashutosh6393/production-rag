@@ -20,9 +20,9 @@ If `.streamlit/secrets.toml` does not exist, copy `.streamlit/secrets.toml.examp
 
 The screen can list documents, upload supported files, check a background upload, and ask questions about one ready document. It shows a message while an upload or answer is running. If a file has a non-ASCII name, rename it before uploading.
 
-For Auth0, use a rotated client secret and a new random cookie secret. Put them privately in `.streamlit/secrets.toml` using the example settings. Put the API audience under `authorize_params`, as shown in the example. Add `http://localhost:8501/oauth2callback` to the Auth0 application's allowed callback URLs and `http://localhost:8501` to its allowed logout URLs. Set both the screen and API to Auth0 mode as described below. A real admin sign-in has been checked; the two-user flow remains to be checked. Do not commit `secrets.toml` or share its contents.
+For Auth0, use a rotated client secret and a new random cookie secret. Put them privately in `.streamlit/secrets.toml` using the example settings. Put the API audience under `authorize_params`, as shown in the example. Add `http://localhost:8501/oauth2callback` to both the Auth0 application's allowed callback URLs and allowed logout URLs. Also add `http://localhost:8501` to allowed logout URLs. Set both the screen and API to Auth0 mode as described below. Do not commit `secrets.toml` or share its contents.
 
-In Auth0 mode, signed-in people can accept invitation codes. Workspace admins can create or cancel invitations and change members. Document admins can manage access to a selected document. Invitation codes are shown once; share them privately. These controls have automated checks but have not yet been checked with two real Auth0 accounts.
+In Auth0 mode, signed-in people can accept invitation codes. Workspace admins can create or cancel invitations and change members. Document admins can manage access to a selected document. Invitation codes are shown once; share them privately. A two-user check covered invitation acceptance, document sharing, removal and sign-out.
 
 ## Upload one PDF
 

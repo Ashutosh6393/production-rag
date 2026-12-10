@@ -141,6 +141,7 @@ def _client(
     **settings_overrides,
 ):
     settings = Settings(
+        _env_file=None,
         database_url="postgresql+asyncpg://user:pass@localhost:5432/test",
         local_api_key=SecretStr("test-local-api-key"),
         local_upload_directory=tmp_path,
@@ -461,6 +462,7 @@ def test_upload_rejects_a_wrong_api_key(monkeypatch, tmp_path) -> None:
 @pytest.mark.parametrize("api_key", [None, "", "change-me"])
 def test_startup_rejects_missing_or_placeholder_api_key(monkeypatch, tmp_path, api_key) -> None:
     settings = Settings(
+        _env_file=None,
         database_url="postgresql+asyncpg://user:pass@localhost:5432/test",
         local_api_key=SecretStr(api_key) if api_key is not None else None,
         local_upload_directory=tmp_path,
