@@ -11,8 +11,8 @@ if project_root not in sys.path:
 from frontend.api import APIClient, APIError, upload_document
 from frontend.users import list_members, show_document_access, show_workspace_admin
 
-st.set_page_config(page_title="Document search", page_icon="📄")
-st.title("Document search")
+st.set_page_config(page_title="Talk to Doc", page_icon="📄")
+st.title("Talk to Doc")
 
 try:
     config = st.secrets["frontend"]
@@ -42,7 +42,7 @@ try:
         if st.user.get("email_verified") is False:
             st.warning("Please verify your email using the message from Auth0. "
                        "After verifying, sign out and sign in again to refresh your account status.")
-        with st.expander("Accept an invitation"):
+        with st.sidebar.expander("Accept an invitation"):
             with st.form("accept_form", clear_on_submit=True):
                 secret = st.text_input("Invitation code", type="password", key="invitation_secret")
                 accept = st.form_submit_button("Accept invitation", key="accept_invitation")
@@ -153,12 +153,21 @@ try:
         name, state = st.columns([4, 1])
         name.text(item.get("original_filename") or item["title"])
         state.caption((item.get("status") or ("READY" if item["published_version_id"] else "NOT READY")).replace("_", " ").title())
+    if page["next_after"] and st.button("Next page"):
+        st.session_state.document_after = page["next_after"]
+        st.rerun()
+    if st.session_state.document_after and st.button("First page"):
+        st.session_state.document_after = None
+        st.rerun()
     ready = {item["document_id"]: item.get("original_filename") or item["title"]
              for item in documents if item["published_version_id"]}
     if ready:
         document = st.selectbox("Choose a document", list(ready), format_func=ready.get)
         if mode == "auth0" and is_admin:
             show_document_access(client, workspace, document, members, user.get("user_id"))
+    st.divider()
+    st.header("Chat")
+    if ready:
         question = st.text_input("Ask a question")
         if st.button("Ask", key="ask"):
             if not question.strip():
@@ -176,11 +185,5 @@ try:
                     st.info("No answer was found in this document.")
     elif documents:
         st.info("No documents are ready to search yet.")
-    if page["next_after"] and st.button("Next page"):
-        st.session_state.document_after = page["next_after"]
-        st.rerun()
-    if st.session_state.document_after and st.button("First page"):
-        st.session_state.document_after = None
-        st.rerun()
 except APIError as error:
     st.error(str(error))

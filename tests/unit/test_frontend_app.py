@@ -36,6 +36,7 @@ def test_signed_out_user_sees_sign_in():
     app.run()
     assert not app.exception
     assert any(button.label == "Sign in" for button in app.button)
+    assert app.title[0].value == "Talk to Doc"
 
 
 def test_local_mode_does_not_ask_for_auth0_login(monkeypatch):
@@ -74,6 +75,8 @@ def test_local_user_can_choose_a_document_and_ask(monkeypatch):
     app.secrets["frontend"] = {"mode": "local", "api_url": "http://127.0.0.1:8000", "local_api_key": "test-key"}
     app.run()
     assert not app.exception
+    assert [item.value for item in app.header] == ["Documents", "Chat"]
+    assert app.get("divider")
     assert "Guide" in app.selectbox[0].options
     app.text_input[0].input("What is it?")
     app.button(key="ask").click().run()
@@ -211,6 +214,7 @@ def test_invited_user_can_accept_before_they_have_a_workspace(monkeypatch):
     app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
     app.user = {"is_logged_in": True, "tokens": {"access": "test-token"}}
     app.run()
+    assert any(item.label == "Accept an invitation" for item in app.sidebar.expander)
     app.text_input(key="invitation_secret").input("one-use-secret")
     app.button(key="accept_invitation").click().run()
     assert not app.exception
