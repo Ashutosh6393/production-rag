@@ -37,7 +37,7 @@ This is a working local prototype. It has not been confirmed ready for public pr
 - Read-only tools report possible unused local and S3 files. They do not delete files.
 - Admins can archive documents through `DELETE /documents/{document_id}`. The watcher removes search data and stored files after active jobs end and a one-hour wait. Database history stays in place. The Streamlit screen has no archive button.
 - A GitHub Actions workflow and a non-root API/worker image exist. A previous local image check passed. Hosted deployment and the hosted workflow have not been verified in the project notes.
-- The prior full test run passed **781 tests, with 17 skipped**. During this change, the focused regression set passed **152 tests** and Ruff passed. The full suite then had **42 failures, 9 errors, 716 passed and 45 skipped**. Tokenizer data could not download because network access was unavailable. Two Compose checks could not start because Docker was missing. No PostgreSQL integration run was done for the new migration.
+- The archive-cleanup regression set passed **152 tests**. The latest full run, after adding local tokenizer data for tests, passed **769 tests, with 45 skipped**. Ruff and both Compose configuration checks passed. The Docker engine and PostgreSQL integration tests were not run from this shell.
 
 ## What is left
 
