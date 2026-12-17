@@ -18,7 +18,9 @@ PostgreSQL, Qdrant, and Redis ports are bound to this computer only. Their data 
 
 If `.streamlit/secrets.toml` does not exist, copy `.streamlit/secrets.toml.example` to that path and configure one sign-in mode. For local development, set `local_api_key` to the same private value as `LOCAL_API_KEY` in `.env`. Start the API, then run `uv run streamlit run frontend/app.py --server.address 127.0.0.1`. Open `http://localhost:8501`. Local-key mode is only for a private local app, not shared access.
 
-The screen can list documents, upload supported files, check a background upload, and ask questions about one ready document. It shows a message while an upload or answer is running. If a file has a non-ASCII name, rename it before uploading.
+The screen can list documents, upload supported files, and check a background upload. Chat searches all ready, published documents you can read in the selected workspace. The **Search in** picker also lets you pick one document from the current list page. Answers show source filenames and PDF pages when available. The screen shows a message while an upload or answer is running. If a file has a non-ASCII name, rename it before uploading.
+
+Uploads are limited to 10 MB per file in both the screen and API.
 
 For Auth0, use a rotated client secret and a new random cookie secret. Put them privately in `.streamlit/secrets.toml` using the example settings. Put the API audience under `authorize_params`, as shown in the example. Add `http://localhost:8501/oauth2callback` to both the Auth0 application's allowed callback URLs and allowed logout URLs. Also add `http://localhost:8501` to allowed logout URLs. Set both the screen and API to Auth0 mode as described below. Do not commit `secrets.toml` or share its contents.
 
@@ -54,6 +56,35 @@ Send `POST /search` with the returned `document_id`, a question, and the same `X
 ```
 
 The local caller can search PDFs uploaded with the same local API key. Managed sign-in also supports separate users and document sharing.
+
+## Search a workspace
+
+Send `POST /search/workspace` with a JSON body such as `{"query":"What needs approval?"}`. Use the same sign-in headers as for document listing. In Auth0 mode, include the workspace ID. The response contains `answer`, `citations`, and `status`. The status is `answered`, `no_evidence`, or `no_readable_documents`. Each citation includes its document ID, version ID, filename, and any source pages.
+
+Workspace search combines searches by words and by meaning. BM25 is the default word ranker. Reciprocal Rank Fusion combines the two lists using their order.
+
+After updating an existing database, run `uv run alembic upgrade head` and `uv run python -m scripts.backfill_lexical_index`. The database indexes new passages when it saves them. The backfill adds older passages in restartable batches. When a readable passage still needs indexing, workspace search uses its meaning results until backfill catches up.
+
+Set `WORKSPACE_SEARCH_MODE=dense` to use meaning search alone. Set `WORKSPACE_LEXICAL_RANKER=tfidf` or `keyword` to compare word ranking methods. Restart the API after changing settings.
+
+Set `WORKSPACE_QUERY_REWRITE_ENABLED=true` to paraphrase workspace questions before searching. This adds one OpenAI call with the question alone. The answer writer still sees the original question. If the rewrite fails or changes an identifier that contains a number, search uses the original. The option is off by default.
+
+Set `WORKSPACE_ANSWER_PASSAGE_LIMIT=8` to let workspace answers use up to eight passages. The default is six. The total text budget still applies. Restart the API to load the setting.
+
+### Optional local reranking
+
+Reranking reads the question alongside up to 20 of the best workspace matches. It runs on the local CPU and sends no text to a separate service. Chat uses the original result order when the model is busy, unavailable, or too slow. The feature is off by default.
+
+Install FastEmbed as an optional package and download the public model before starting the app.
+
+```powershell
+uv pip install "fastembed==0.10.0"
+uv run --no-sync python -c "from fastembed.rerank.cross_encoder import TextCrossEncoder; TextCrossEncoder('Xenova/ms-marco-MiniLM-L-6-v2', cache_dir='.local/rerank-model', threads=2, providers=['CPUExecutionProvider'])"
+```
+
+Set `WORKSPACE_RERANK_ENABLED=true` and restart the API. Its model loader uses only cached files. The default timeout is three seconds. Use `WORKSPACE_RERANK_CACHE_DIR` for a different cache location. Existing one-file search keeps its original behavior. A normal `uv sync` may remove packages outside the app lockfile, so reinstall the optional package afterward if needed.
+
+For a pre-downloaded copy of the same model, set `WORKSPACE_RERANK_MODEL_DIR` to the folder containing its tokenizer files and `onnx/model.onnx`. The [evaluation script](scripts/evaluate_reranking.py) can use the same folder with `--model-dir`. Run it only against a fresh disposable database via `TEST_DATABASE_URL`. It indexes the three public files listed in the [evaluation cases](tests/fixtures/search_evaluation/reranking_cases.json) and makes live OpenAI calls.
 
 ## Managed sign-in
 
