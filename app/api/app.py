@@ -20,6 +20,7 @@ from app.db.session import Database
 from app.indexing.service import IndexingService
 from app.ingestion.factory import create_ingestion_service
 from app.ingestion.processing import DocumentProcessingService
+from app.retrieval.reranking import LocalCrossEncoder, RerankingService
 from app.storage.s3 import create_s3_storage
 from app.vector_store.exceptions import VectorStoreError
 from app.vector_store.qdrant.client import QdrantClientManager
@@ -73,6 +74,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.document_processor = processor
     application.state.vector_store = vector_store
     application.state.s3_storage = storage
+    application.state.reranker = (
+        RerankingService(LocalCrossEncoder(settings.workspace_rerank_cache_dir,
+                                           model_dir=settings.workspace_rerank_model_dir),
+                         timeout=settings.workspace_rerank_timeout_seconds)
+        if settings.workspace_rerank_enabled else None
+    )
     try:
         yield
     finally:

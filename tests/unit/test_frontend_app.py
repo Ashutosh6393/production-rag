@@ -78,10 +78,36 @@ def test_local_user_can_choose_a_document_and_ask(monkeypatch):
     assert [item.value for item in app.header] == ["Documents", "Chat"]
     assert app.get("divider")
     assert "Guide" in app.selectbox[0].options
+    app.selectbox[0].select("doc-1").run()
     app.text_input[0].input("What is it?")
     app.button(key="ask").click().run()
     assert not app.exception
     assert any("A guide." in item.value for item in app.markdown)
+
+
+def test_chat_defaults_to_workspace_on_a_page_without_ready_files(monkeypatch):
+    from frontend.api import APIClient
+
+    def request(self, method, path, **kwargs):
+        if path == "/documents":
+            return {"documents": [], "next_after": "later"}
+        assert path == "/search/workspace"
+        assert kwargs["json"] == {"query": "What are the rules?"}
+        return {"status": "answered", "answer": "Both rules apply.", "citations": [
+            {"source_name": "guide.pdf", "page_numbers": [2]},
+            {"source_name": "policy.txt", "page_numbers": []},
+        ]}
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "local", "api_url": "http://127.0.0.1:8000", "local_api_key": "test-key"}
+    app.run()
+    assert app.selectbox[0].options[0] == "All readable documents"
+    app.text_input[0].input("What are the rules?")
+    app.button(key="ask").click().run()
+    assert not app.exception
+    assert any("guide.pdf" in item.value and "2" in item.value for item in app.text)
+    assert any(item.value == "policy.txt" for item in app.text)
 
 
 def test_empty_document_list_has_clear_message(monkeypatch):
@@ -592,9 +618,13 @@ def test_admin_selects_access_document_separately_from_chat(monkeypatch):
     assert not app.sidebar.toggle
     picker = app.sidebar.selectbox(key="access_document")
     assert picker.options == ["First.pdf", "Second.pdf"]
-    picker.select("doc-2").run()
+    chat_picker = next(item for item in app.main.selectbox if item.label == "Search in")
+    assert chat_picker.value == "all"
+    assert chat_picker.options == ["All readable documents", "First.pdf"]
+    chat_picker.select("doc-1").run()
+    app.sidebar.selectbox(key="access_document").select("doc-2").run()
     assert requested[-1] == "/documents/doc-2/access"
-    assert next(item for item in app.main.selectbox if item.label == "Choose a document").value == "doc-1"
+    assert next(item for item in app.main.selectbox if item.label == "Search in").value == "doc-1"
 
 
 def test_document_access_list_shows_emails_not_ids(monkeypatch):

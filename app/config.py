@@ -22,6 +22,14 @@ class Settings(BaseSettings):
     qdrant_collection_name: str = Field(default="prod_rag_chunks", min_length=1, max_length=128)
     qdrant_timeout_seconds: int = Field(default=10, gt=0, le=120)
     openai_api_key: SecretStr | None = None
+    workspace_search_mode: Literal["hybrid", "dense"] = "hybrid"
+    workspace_lexical_ranker: Literal["bm25", "tfidf", "keyword"] = "bm25"
+    workspace_query_rewrite_enabled: bool = False
+    workspace_answer_passage_limit: int = Field(default=6, ge=1, le=20)
+    workspace_rerank_enabled: bool = False
+    workspace_rerank_cache_dir: Path = Path(".local/rerank-model")
+    workspace_rerank_model_dir: Path | None = None
+    workspace_rerank_timeout_seconds: float = Field(default=3, gt=0, le=30)
 
     # Keep credentials masked when Settings is logged or inspected.
     database_url: SecretStr | None = None

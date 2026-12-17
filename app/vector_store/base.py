@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from app.ingestion.embeddings.schemas import EmbeddedDocument
 from app.vector_store.schemas import IndexVerificationResult, VectorSearchResult
@@ -61,5 +61,11 @@ class VectorStore(ABC):
         version_id: str | None = None,
     ) -> list[VectorSearchResult]:
         """Search for similar chunks within a tenant's documents."""
+        raise NotImplementedError
+
+    def search_workspace(
+        self, query_vector: Sequence[float], *, tenant_id: str, allowed_versions: Mapping[str, str], limit: int,
+    ) -> list[VectorSearchResult]:
+        """Search only the supplied document and search-version pairs."""
         raise NotImplementedError
 

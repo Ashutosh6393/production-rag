@@ -1,5 +1,6 @@
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from itertools import batched
 
 from pydantic import ValidationError
 from qdrant_client import QdrantClient, models
@@ -363,6 +364,16 @@ class QdrantVectorStore(VectorStore):
             unexpected_chunk_ids=unexpected_chunk_ids,
         )
 
+    def search_workspace(
+        self, query_vector: Sequence[float], *, tenant_id: str, allowed_versions: Mapping[str, str], limit: int,
+    ) -> list[VectorSearchResult]:
+        results: list[VectorSearchResult] = []
+        for group in batched(allowed_versions.items(), 64):
+            results.extend(self.search(query_vector, tenant_id=tenant_id, limit=limit, _allowed_versions=dict(group)))
+            results.sort(key=lambda item: (-item.score, item.document_id, item.chunk_id))
+            del results[limit:]
+        return results
+
     def search(
         self,
         query_vector: Sequence[float],
@@ -371,10 +382,13 @@ class QdrantVectorStore(VectorStore):
         limit: int = 10,
         document_id: str | None = None,
         version_id: str | None = None,
+        _allowed_versions: Mapping[str, str] | None = None,
     ) -> list[VectorSearchResult]:
         """Search for similar chunks within a tenant's documents."""
 
         self._validate_identifier(tenant_id, "tenant_id")
+        if _allowed_versions is not None and not _allowed_versions:
+            return []
 
         if document_id is not None:
             self._validate_identifier(document_id, "document_id")
@@ -432,6 +446,14 @@ class QdrantVectorStore(VectorStore):
                         match=models.MatchValue(value=version_id),
                     )
                 )
+            if _allowed_versions is not None:
+                conditions.append(models.Filter(should=[
+                    models.Filter(must=[
+                        FieldCondition(key="document_id", match=MatchValue(value=document)),
+                        FieldCondition(key="version_id", match=MatchValue(value=version)),
+                    ])
+                    for document, version in _allowed_versions.items()
+                ]))
 
             query_filter = models.Filter(must=conditions)
 
@@ -458,6 +480,12 @@ class QdrantVectorStore(VectorStore):
                 raise VectorStoreOperationError(
                     "Qdrant returned a search result with an invalid payload."
                 )
+            if _allowed_versions is not None:
+                document = payload.get("document_id")
+                if (payload.get("tenant_id") != tenant_id or not isinstance(document, str)
+                        or document not in _allowed_versions
+                        or payload.get("version_id") != _allowed_versions[document]):
+                    raise VectorStoreOperationError("Qdrant returned a passage outside the allowed search scope.")
 
             try:
                 result = VectorSearchResult.model_validate(

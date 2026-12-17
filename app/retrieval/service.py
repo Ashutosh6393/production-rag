@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 
 from app.ingestion.embeddings.exceptions import EmbeddingProviderError
 from app.ingestion.embeddings.schemas import EmbeddingBatchResult
@@ -45,8 +46,21 @@ class RetrievalService:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer between 1 and 100.")
 
-        # Embed only the user's query. The embedding service handles batching
-        # and provider-specific details.
+        return self._vector_store.search(
+            self._embed_query(query), tenant_id=tenant_id, limit=limit, document_id=document_id, version_id=version_id,
+        )
+
+    def retrieve_workspace(
+        self, query: str, *, tenant_id: str, allowed_versions: Mapping[str, str], limit: int = 30,
+    ) -> list[VectorSearchResult]:
+        self._validate_query(query)
+        if not allowed_versions:
+            return []
+        return self._vector_store.search_workspace(
+            self._embed_query(query), tenant_id=tenant_id, allowed_versions=allowed_versions, limit=limit,
+        )
+
+    def _embed_query(self, query: str) -> tuple[float, ...]:
         embedding_result = self._embedding_service.embed([query.strip()])
 
         if not isinstance(embedding_result, EmbeddingBatchResult):
@@ -59,15 +73,7 @@ class RetrievalService:
                 "Expected exactly one embedding for the retrieval query."
             )
 
-        query_vector = embedding_result.vectors[0]
-
-        return self._vector_store.search(
-            query_vector,
-            tenant_id=tenant_id,
-            limit=limit,
-            document_id=document_id,
-            version_id=version_id,
-        )
+        return embedding_result.vectors[0]
 
     @staticmethod
     def _validate_query(query: str) -> None:

@@ -185,8 +185,6 @@ try:
         st.rerun()
     ready = {item["document_id"]: item.get("original_filename") or item["title"]
              for item in documents if item["published_version_id"]}
-    if ready:
-        document = st.selectbox("Choose a document", list(ready), format_func=ready.get)
     if mode == "auth0" and is_admin:
         with st.sidebar.expander("Document access"):
             # Access management includes documents beyond the current list page.
@@ -212,20 +210,33 @@ try:
                 st.info("No documents to manage yet.")
     st.divider()
     st.header("Chat")
-    if ready:
+    if ready or page["next_after"] or st.session_state.document_after:
+        chat_scopes = {"all": "All readable documents", **ready}
+        document = st.selectbox("Search in", list(chat_scopes), format_func=chat_scopes.get, key=f"chat_{scope}")
         question = st.text_input("Ask a question")
         if st.button("Ask", key="ask"):
             if not question.strip():
                 st.warning("Enter a question first.")
             else:
                 with st.spinner("Finding an answer..."):
-                    result = client.request("POST", "/search", workspace=workspace,
-                                            json={"document_id": document, "query": question.strip()})
+                    if document == "all":
+                        result = client.request("POST", "/search/workspace", workspace=workspace,
+                                                json={"query": question.strip()})
+                    else:
+                        result = client.request("POST", "/search", workspace=workspace,
+                                                json={"document_id": document, "query": question.strip()})
                 if result["answer"]:
                     st.markdown(result["answer"])
                     if result["citations"]:
                         st.write("Sources")
-                        st.json(result["citations"])
+                        for citation in result["citations"]:
+                            pages = citation.get("page_numbers") or []
+                            page_label = f" (pages {', '.join(map(str, pages))})" if pages else ""
+                            st.text(citation.get("source_name", "Document") + page_label)
+                elif result.get("status") == "no_readable_documents":
+                    st.info("No readable documents are ready to search yet.")
+                elif document == "all":
+                    st.info("No answer was found in your readable documents.")
                 else:
                     st.info("No answer was found in this document.")
     elif documents:

@@ -2,9 +2,9 @@ import asyncio
 import re
 from pathlib import Path
 
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 
-from app.db.models import Document, DocumentVersion, IngestionJob, IngestionJobStatus
+from app.db.models import Chunk, ChunkLexical, Document, DocumentVersion, IngestionJob, IngestionJobStatus
 from app.storage.s3 import S3Storage
 
 _GENERATED_KEY = re.compile(r"[0-9a-f]{32}\.(?:pdf|txt|html|docx)\Z")
@@ -59,6 +59,8 @@ async def cleanup_one(session_factory, store, upload_directory: Path, s3_storage
                 raise ValueError("Invalid local document storage path.")
             await asyncio.to_thread(source.unlink, missing_ok=True)
 
+        chunk_ids = select(Chunk.id).where(Chunk.tenant_id == document.tenant_id, Chunk.document_id == document.id)
+        await session.execute(delete(ChunkLexical).where(ChunkLexical.chunk_row_id.in_(chunk_ids)))
         document.cleanup_completed_at = func.clock_timestamp()
         await session.flush()
         return True

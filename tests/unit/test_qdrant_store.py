@@ -765,3 +765,41 @@ def test_verify_document_rejects_invalid_expected_chunk_ids(
             document_id="doc-1",
             expected_chunk_ids=expected_chunk_ids,
         )
+
+def test_workspace_search_keeps_document_and_version_paired(store, mock_client):
+    mock_client.collection_exists.return_value = True
+    mock_client.query_points.return_value.points = []
+    assert store.search_workspace([1.0], tenant_id="team", allowed_versions={
+        "doc-a": "version-a", "doc-b": "version-b",
+    }, limit=30) == []
+    scope = mock_client.query_points.call_args.kwargs["query_filter"]
+    assert [(item.key, item.match.value) for item in scope.must[:1]] == [("tenant_id", "team")]
+    pairs = scope.must[1].should
+    assert [[(item.key, item.match.value) for item in pair.must] for pair in pairs] == [
+        [("document_id", "doc-a"), ("version_id", "version-a")],
+        [("document_id", "doc-b"), ("version_id", "version-b")],
+    ]
+
+
+def test_workspace_search_never_queries_without_allowed_versions(store, mock_client):
+    assert store.search_workspace([1.0], tenant_id="team", allowed_versions={}, limit=30) == []
+    mock_client.query_points.assert_not_called()
+
+
+def test_workspace_search_keeps_best_match_from_later_filter_batch(store, mock_client):
+    from types import SimpleNamespace
+
+    mock_client.collection_exists.return_value = True
+
+    def point(index, score):
+        return SimpleNamespace(score=score, payload={
+            "tenant_id": "team", "document_id": f"doc-{index}", "version_id": f"v-{index}",
+            "chunk_id": "chunk", "chunk_index": 0, "text": "text", "source_name": "source",
+        })
+
+    mock_client.query_points.side_effect = [
+        SimpleNamespace(points=[point(0, 0.8)]), SimpleNamespace(points=[point(64, 0.9)]),
+    ]
+    results = store.search_workspace([1.0], tenant_id="team",
+                                     allowed_versions={f"doc-{i}": f"v-{i}" for i in range(65)}, limit=1)
+    assert [result.document_id for result in results] == ["doc-64"]
