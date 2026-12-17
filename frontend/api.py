@@ -39,9 +39,19 @@ class APIClient:
             raise APIError("Sign in again.", 401)
         if response.status_code == 403:
             raise APIError("You do not have access to do that.", 403)
+        if response.status_code == 413:
+            try:
+                detail = response.json().get("detail")
+            except (ValueError, AttributeError):
+                detail = None
+            messages = {
+                "Document exceeds the upload size limit.": "File exceeds the upload size limit.",
+                "PDF exceeds the page limit.": "PDF exceeds the page limit.",
+            }
+            raise APIError(messages.get(detail, "Upload rejected by a file or page limit."), 413)
         if not 200 <= response.status_code < 300:
             raise APIError("The request could not be completed.", response.status_code)
-        if response.status_code == 204:
+        if response.status_code == 204 or (response.status_code == 202 and not response.content):
             return None
         try:
             return response.json()

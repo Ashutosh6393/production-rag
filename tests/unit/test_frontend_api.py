@@ -26,6 +26,34 @@ def test_local_key_is_only_allowed_for_local_api():
     assert client.request("GET", "/health") == {"status": "ok"}
 
 
+def test_accepted_empty_response_is_valid():
+    client = APIClient("https://api.example", token="token",
+                       transport=httpx.MockTransport(lambda request: httpx.Response(202)))
+    assert client.request("DELETE", "/documents/document-1") is None
+
+
+@pytest.mark.parametrize(
+    ("detail", "message"),
+    [
+        ("Document exceeds the upload size limit.", "File exceeds the upload size limit."),
+        ("PDF exceeds the page limit.", "PDF exceeds the page limit."),
+    ],
+)
+def test_upload_rejections_show_safe_reason(detail, message):
+    client = APIClient("https://api.example", token="token",
+                       transport=httpx.MockTransport(lambda request: httpx.Response(413, json={"detail": detail})))
+    with pytest.raises(APIError, match=message):
+        client.request("POST", "/documents")
+
+
+def test_unknown_large_request_error_does_not_expose_server_details():
+    client = APIClient("https://api.example", token="token",
+                       transport=httpx.MockTransport(lambda request: httpx.Response(413, json={"detail": "secret"})))
+    with pytest.raises(APIError) as error:
+        client.request("POST", "/documents")
+    assert "secret" not in str(error.value)
+
+
 @pytest.mark.parametrize("url", ["http://example.com", "https://user:pass@example.com", "https://example.com/path"])
 def test_rejects_unsafe_api_urls(url):
     with pytest.raises(ValueError):

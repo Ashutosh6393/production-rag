@@ -28,6 +28,8 @@ In Auth0 mode, signed-in people can accept invitation codes. Workspace admins ca
 
 Send the PDF bytes to `POST /documents`. Set `Content-Type: application/pdf`, `X-Filename: report.pdf`, and `X-API-Key` to the value in `.env`. The API keeps the file under a generated name and returns its document and version IDs. By default, it processes the PDF before returning.
 
+PDFs can contain up to 1,000 pages. The 10 MB file-size limit still applies.
+
 For a plain UTF-8 text file, use `Content-Type: text/plain` and a filename ending in `.txt`. Text answers cite the source file without a page number. The same upload size limit applies.
 
 For an HTML file, use `Content-Type: text/html` and a filename ending in `.html` or `.htm`. The app reads page text without running scripts or loading remote content. Answers cite the source file without a page number. The same upload size limit applies.
@@ -75,6 +77,8 @@ Send `GET /documents` with `X-API-Key` to list documents you can read. The list 
 Send `GET /documents/{document_id}` with the same `X-API-Key`. The response includes the title, the published version ID, and the latest version's status and filename. A document you cannot read returns not found. Storage locations and document text are not included.
 
 To archive a document, send `DELETE /documents/{document_id}` with the same API key. In Auth0 mode, send the workspace ID and a bearer token. The caller must be a workspace admin and have READ or ADMIN access. In local mode, the local principal needs ADMIN access. The API hides the document right away and returns HTTP 202. It keeps the database record for history.
+
+In the Streamlit screen, admins can use **Delete** beside a document and confirm the action. The document is hidden right away. Its search entries and stored file are removed later by the watching sender.
 
 The watching sender must be running with `uv run python -m app.workers.dispatch --watch`. After active jobs end and one hour passes, it removes the document's search entries and stored files. Failed removals are tried again. This delay gives an old worker time to finish a search write. Apply database migrations before starting the updated app.
 

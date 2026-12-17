@@ -18,6 +18,20 @@ def test_settings_load_default_values() -> None:
     assert settings.database_pool_timeout_seconds == 30
     assert settings.database_pool_recycle_seconds == 1800
     assert settings.database_pool_pre_ping is True
+    assert settings.local_max_upload_bytes == 10 * 1024 * 1024
+    assert settings.local_max_pdf_pages == 1000
+
+
+def test_settings_reject_upload_limit_above_10_mib() -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, app_environment="development", auth_mode="local",
+                 local_max_upload_bytes=10 * 1024 * 1024 + 1)
+
+
+def test_settings_accept_pdf_page_limit_of_1000() -> None:
+    settings = Settings(_env_file=None, app_environment="development", auth_mode="local",
+                        local_max_pdf_pages=1000)
+    assert settings.local_max_pdf_pages == 1000
 
 
 def test_settings_load_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:

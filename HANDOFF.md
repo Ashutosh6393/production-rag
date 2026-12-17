@@ -35,7 +35,7 @@ This is a working local prototype. It has not been confirmed ready for public pr
 - Nine database migrations exist, through `0009_document_cleanup`.
 - A background path uses jobs, an outbox (a saved list of work to send), Redis and a worker. It supports job status and some recovery and retry behavior.
 - Read-only tools report possible unused local and S3 files. They do not delete files.
-- Admins can archive documents through `DELETE /documents/{document_id}`. The watcher removes search data and stored files after active jobs end and a one-hour wait. Database history stays in place. The Streamlit screen has no archive button.
+- Admins can delete documents from the Streamlit list after a confirmation, or use `DELETE /documents/{document_id}`. The watcher removes search data and stored files after active jobs end and a one-hour wait. Database history stays in place.
 - A GitHub Actions workflow and a non-root API/worker image exist. A previous local image check passed. Hosted deployment and the hosted workflow have not been verified in the project notes.
 - The archive-cleanup regression set passed **152 tests**. The latest full run, after adding local tokenizer data for tests, passed **769 tests, with 45 skipped**. Ruff and both Compose configuration checks passed. The Docker engine and PostgreSQL integration tests were not run from this shell.
 

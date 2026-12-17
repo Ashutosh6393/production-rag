@@ -509,6 +509,22 @@ def test_upload_rejects_pdf_over_page_limit(monkeypatch, tmp_path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
+def test_upload_accepts_pdf_with_more_than_100_pages_by_default(monkeypatch, tmp_path) -> None:
+    client = _client(monkeypatch, tmp_path)
+    with client:
+        response = client.post(
+            "/documents",
+            content=_pdf_bytes(page_count=101),
+            headers={
+                "Content-Type": "application/pdf",
+                "X-Filename": "doc.pdf",
+                "X-API-Key": "test-local-api-key",
+            },
+        )
+
+    assert response.status_code == 201
+
+
 def test_uncertain_commit_keeps_the_saved_pdf(monkeypatch, tmp_path) -> None:
     @asynccontextmanager
     async def lose_commit_reply(factory):

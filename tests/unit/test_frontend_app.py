@@ -96,14 +96,25 @@ def test_empty_document_list_has_clear_message(monkeypatch):
 
 
 def test_empty_workspace_offers_file_upload(monkeypatch):
+    import streamlit as st
+
     from frontend.api import APIClient
 
+    uploader_options = {}
+    original_file_uploader = st.file_uploader
+
+    def capture_file_uploader(*args, **kwargs):
+        uploader_options.update(kwargs)
+        return original_file_uploader(*args, **kwargs)
+
+    monkeypatch.setattr(st, "file_uploader", capture_file_uploader)
     monkeypatch.setattr(APIClient, "request", lambda *a, **kw: {"documents": [], "next_after": None})
     app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
     app.secrets["frontend"] = {"mode": "local", "api_url": "http://localhost:8000", "local_api_key": "test-key"}
     app.run()
     assert not app.exception
     assert app.get("file_uploader")
+    assert uploader_options["max_upload_size"] == 10
 
 
 def test_signed_in_user_sees_only_their_workspaces(monkeypatch):
@@ -450,6 +461,48 @@ def test_member_sees_filename_and_status_without_admin_controls(monkeypatch):
     assert any("processing" in item.value.lower() for item in app.caption)
     assert not any("Alex" in item.value for item in app.sidebar.markdown)
     assert any("alex@example.com" in item.value for item in app.sidebar.caption)
+    assert not any(item.label == "Delete" for item in app.button)
+
+
+def test_admin_can_confirm_document_delete(monkeypatch):
+    from frontend.api import APIClient
+
+    deleted = []
+
+    def request(self, method, path, **kwargs):
+        if path == "/me":
+            return {"user_id": "admin", "workspaces": [{"workspace_id": "one", "name": "First", "role": "ADMIN"}]}
+        if path == "/workspaces/one/members":
+            return {"members": [], "next_after": None}
+        if path == "/documents" and method == "GET":
+            documents = [] if deleted else [{"document_id": "doc-1", "title": "Guide",
+                                             "published_version_id": "v1"}]
+            return {"documents": documents, "next_after": None}
+        if path == "/documents/doc-1" and method == "DELETE":
+            deleted.append(kwargs["workspace"])
+            return None
+        raise AssertionError((method, path))
+
+    monkeypatch.setattr(APIClient, "request", request)
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "auth0", "api_url": "https://api.example"}
+    app.user = {"is_logged_in": True, "tokens": {"access": "token"}}
+    app.run()
+
+    assert not app.exception
+    assert any(button.label == "Delete" for button in app.button)
+    app.button(key="delete_document_doc-1").click().run()
+    assert not deleted
+    assert any("Delete Guide?" in warning.value for warning in app.warning)
+
+    app.button(key="cancel_delete_document").click().run()
+    assert not deleted
+    app.button(key="delete_document_doc-1").click().run()
+    app.button(key="confirm_delete_document").click().run()
+
+    assert not app.exception
+    assert deleted == ["one"]
+    assert any("Document deleted." in item.value for item in app.success)
 
 
 def test_admin_sidebar_and_sharing_use_other_members_emails(monkeypatch):

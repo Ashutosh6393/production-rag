@@ -50,8 +50,8 @@ class Settings(BaseSettings):
     auth0_required_scope: str | None = None
     local_principal_id: UUID = UUID("00000000-0000-0000-0000-000000000001")
     local_upload_directory: Path = Path("data/uploads")
-    local_max_upload_bytes: int = Field(default=10 * 1024 * 1024, gt=0, le=100 * 1024 * 1024)
-    local_max_pdf_pages: int = Field(default=100, gt=0, le=1000)
+    local_max_upload_bytes: int = Field(default=10 * 1024 * 1024, gt=0, le=10 * 1024 * 1024)
+    local_max_pdf_pages: int = Field(default=1000, gt=0, le=1000)
 
     @model_validator(mode="after")
     def validate_auth_configuration(self):
