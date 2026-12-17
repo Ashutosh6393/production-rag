@@ -113,10 +113,11 @@ class QdrantVectorStore(VectorStore):
                 version_id=version_id,
             )
 
-            # Upsert new points. Existing IDs are overwritten.
-            client.upsert(
+            # Upload points in small requests to stay below Qdrant's request-size limit.
+            client.upload_points(
                 collection_name=self._collection_name,
                 points=points,
+                batch_size=64,
                 wait=True,
             )
         except Exception as exc:

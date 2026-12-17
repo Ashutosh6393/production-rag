@@ -103,12 +103,13 @@ def test_upserts_document(
 
     collection_manager.ensure_collection.assert_called_once_with(vector_size=embedded_document.dimensions)
 
-    client.upsert.assert_called_once()
+    client.upload_points.assert_called_once()
 
-    call_kwargs = client.upsert.call_args.kwargs
+    call_kwargs = client.upload_points.call_args.kwargs
 
     assert call_kwargs["collection_name"] == settings.qdrant_collection_name
     assert len(call_kwargs["points"]) == 2
+    assert call_kwargs["batch_size"] == 64
     assert call_kwargs["wait"] is True
 
     client.delete.assert_not_called()
@@ -128,7 +129,7 @@ def test_upsert_is_scoped_to_the_given_version(
         version_id="version-1",
     )
 
-    point = client.upsert.call_args.kwargs["points"][0]
+    point = client.upload_points.call_args.kwargs["points"][0]
     assert point.payload["version_id"] == "version-1"
     conditions = client.scroll.call_args.kwargs["scroll_filter"].must
     assert {item.key: item.match.value for item in conditions} == {
@@ -158,7 +159,7 @@ def test_deletes_stale_chunks_after_upsert(
         document_id="doc-1",
     )
 
-    client.upsert.assert_called_once()
+    client.upload_points.assert_called_once()
     client.delete.assert_called_once()
 
     selector = client.delete.call_args.kwargs["points_selector"]
@@ -177,7 +178,7 @@ def test_does_not_delete_stale_chunks_when_upsert_fails(
         None,
     )
 
-    client.upsert.side_effect = RuntimeError("Upsert failed")
+    client.upload_points.side_effect = RuntimeError("Upsert failed")
 
     with pytest.raises(
         VectorStoreOperationError,
@@ -334,7 +335,7 @@ def test_wraps_stale_point_deletion_failure(
         )
 
     # The new points were already upserted successfully.
-    client.upsert.assert_called_once()
+    client.upload_points.assert_called_once()
 
 
 def make_search_point(
