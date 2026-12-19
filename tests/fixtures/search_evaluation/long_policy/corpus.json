@@ -1,0 +1,165 @@
+[
+  {
+    "file": "travel-staff.txt",
+    "title": "People Operations | Staff Travel and Expenses | effective July 2026",
+    "workspace": "main",
+    "restricted": false,
+    "sections": {
+      "travel-staff_1": "Scope and ownership. Use this guide when a person on payroll books a trip on behalf of the company. Conferences, customer visits, and training away from the home office use the same approval record. Travel Desk maintains the booking link and can correct a passenger name before tickets are issued.",
+      "travel-staff_2": "Before reserving transport, open a trip record in TripDesk. Write the business purpose, cost center, origin, and destination. Attach the agenda when several teams will share the bill. A trip request remains in draft until the approver can see the proposed dates and maximum cost.",
+      "staff_cap": "For an employee staying overnight on a domestic business trip, the daily meal ceiling is USD 72, including taxes and gratuities.",
+      "travel-staff_4": "For ordinary domestic trips, obtain the line manager's approval in TripDesk before confirming nonrefundable reservations. International travel requires written approval from the division head before booking. Finance separately handles cash advances, card limits, and reconciliation when a trip crosses an accounting period.",
+      "staff_rail": "Staff use expense type TR-612 for business travel by rail.",
+      "travel-staff_6": "Submit a separate line for each train ticket unless the carrier issues one invoice for a through journey. Keep the original receipt for any travel purchase over USD 30. The payment timestamp and travel date may differ. Enter the travel date on the expense line and keep the purchase timestamp on the receipt attachment.",
+      "staff_deadline": "Employees must submit a travel expense claim within 18 calendar days of returning. The day after return counts as day one.",
+      "travel-staff_8": "Use your own employee profile to submit the claim. The travel desk can help with a locked expense profile but cannot file an expense in someone else's name. If the cost center changed while you were away, ask the budget owner to update the trip record before sending the claim.",
+      "travel-staff_9": "Hotel bills must separate room charges from optional incidentals. A colleague may share transport, but each traveler must document the share allocated to their own accounting record. Claim no hotel charge for a night paid by the event sponsor. Keep the sponsor confirmation with the itinerary.",
+      "travel-staff_10": "If your flight is cancelled, first contact the carrier and save the cancellation record. The travel desk can then help change the booking and recover credits. Do not file a reimbursement for a ticket that the carrier refunded directly to the company card."
+    }
+  },
+  {
+    "file": "travel-staff-archive.txt",
+    "title": "People Operations | Staff Travel and Expenses | archive through June 2026",
+    "workspace": "main",
+    "restricted": false,
+    "sections": {
+      "travel-staff-archive_1": "Archive notice. This staff travel guide applied to trips completed through June 30, 2026. It remains available for reconciliation of old statements and policy checks. For any new bookings or trips completed after June 30, use the current Staff Travel and Expenses guide.",
+      "travel-staff-archive_2": "Historical daily meal ceiling. Employees staying overnight on a domestic business trip could claim up to USD 61 a day for meals. Tax and tips counted toward the USD 61 allowance. The same daily total applied whether receipts came from one venue or several.",
+      "travel-staff-archive_3": "Historical filing window. Employees submitted a business travel expense claim within 30 calendar days of returning. The claim portal labeled the due date as the reimbursement deadline. Managers were asked to open a support ticket when an old claim was incorrectly closed before that date.",
+      "travel-staff-archive_4": "Old rail cost code. Staff used TR-602 to file intercity railway expenses during the earlier accounting year. Claims in transit were coded under their original trip date, and changing a fare after purchase did not require reopening the old authorization.",
+      "travel-staff-archive_5": "Travel during an accounting close followed a special reconciliation process. An expense marked incomplete still appeared on the traveler dashboard. Finance could merge duplicate travel expense lines if the entries showed the same amount, carrier, and original date.",
+      "travel-staff-archive_6": "Managers could approve domestic trips without notifying the travel desk where bookings remained under the quarterly team limit. International trips required a separate itinerary review. When a train or accommodation was charged to a purchasing card, employees still attached the itemized receipt to the record.",
+      "travel-staff-archive_7": "This guide included rules for branch meetings and customer workshops. A traveler arranging an overnight stay due to a late event requested a budget decision from the department before taking the trip. Weekend extensions needed evidence of a lower overall cost.",
+      "travel-staff-archive_8": "For questions about historical refunds, send the carrier confirmation and original accounting statement to the travel review mailbox. The travel review team may request a signed statement if a paper ticket receipt is unavailable. Keep copies with the closed trip record until reconciliation finishes."
+    }
+  },
+  {
+    "file": "travel-contractors.txt",
+    "title": "Vendor Operations | Contractor Travel and Invoice Guide | current",
+    "workspace": "main",
+    "restricted": false,
+    "sections": {
+      "travel-contractors_1": "The vendor engagement owner is responsible for managing expenses on externally staffed projects. Before a trip, the contractor should check that the statement of work allows reimbursable travel. Work performed from a usual site is outside this guide, even when the contractor commutes from another city.",
+      "travel-contractors_2": "A request for business travel should identify the customer site, expected days away, and any equipment that needs transport. A project administrator can create a draft itinerary. The owner records the authorized amount and approved route against the engagement before the traveler commits to a purchase.",
+      "contract_approval": "The engagement owner must give written approval before a contractor books an overnight work trip.",
+      "travel-contractors_4": "A contractor requesting a one-day trip should retain parking and transit receipts. When a trip crosses several cost centers, the engagement owner should confirm how the company will allocate the cost. Contractors should not enter expense lines in the employee expense portal.",
+      "contract_meals": "The daily meal ceiling for authorized overnight contractor travel is USD 49.",
+      "travel-contractors_6": "Meals paid for by the host cannot also be included in the invoice. Travel between contract sites is billed separately from labor. Use the business purpose from the engagement approval when the invoice heading needs a short description of the trip.",
+      "contract_invoice": "Contractors attach travel receipts to their monthly invoice. Contractor expenses are not submitted through the employee expense portal.",
+      "travel-contractors_8": "The invoice review team accepts a single attachment containing the itinerary and receipts. A rejected travel line can be moved to the following monthly invoice after correction. An invoice is still subject to the statement of work, even if a customer staff member asked the contractor to travel.",
+      "travel-contractors_9": "Lodging charges should reflect the dates approved by the engagement owner. For trips ending before a holiday, request a change before extending the return date. Claims involving loss of luggage follow the carrier's process. Keep all confirmation numbers with the monthly invoice record."
+    }
+  },
+  {
+    "file": "homeoffice-staff.txt",
+    "title": "Workplace IT | Home Office Purchase Program | current",
+    "workspace": "main",
+    "restricted": false,
+    "sections": {
+      "homeoffice-staff_1": "New remote staff may buy approved home office items under this program. Review the supported categories before paying out of pocket. The setup allowance can be claimed for a suitable screen, basic audio, or lighting when the worker uses their home as their usual assigned work site.",
+      "homeoffice-staff_2": "A loaned device belongs to the office equipment pool and must be returned when the lending term expires. Loan items and purchases create different records. The starter reimbursement is handled through the expenses platform, while loans are recorded on a checkout ticket by Workplace IT.",
+      "home_limit": "A new part-time remote employee working at least 18 hours per week has a one-time USD 315 home-office setup allowance.",
+      "homeoffice-staff_4": "A new full-time remote employee has a one-time USD 680 allowance. Employees in a temporary home assignment must use the short-term equipment loan process. The setup allowance does not renew automatically at the start of a new calendar year.",
+      "home_code": "For an eligible home-office equipment reimbursement, select expense type HW-318 on the claim.",
+      "homeoffice-staff_6": "Wait until the store has sent a final receipt. The receipt must show the item name and price. Bundled personal products must be removed from the claimed amount before submission. If a supplier splits the shipment, attach the receipt for each item and submit the claim in one group.",
+      "homeoffice-staff_7": "The setup claim form does not route a replacement device request to IT. Managers must review the eligibility profile when an employee changes from an office to a remote role. A denied claim can be returned to the claimant for correction when the wrong equipment category was selected.",
+      "homeoffice-staff_8": "When a purchase is returned, tell the expense reviewer which claim included the original amount. An unused balance cannot be handed to another worker. The program can accept a direct vendor invoice for accessibility equipment when Workplace IT has agreed to the purchase in advance."
+    }
+  },
+  {
+    "file": "device-lending.txt",
+    "title": "Workplace IT | Equipment Loan and Courier Handbook | current",
+    "workspace": "main",
+    "restricted": false,
+    "sections": {
+      "device-lending_1": "Use the equipment pool for short-term work away from an assigned office. The depot provides listed monitors, presentation kits, chargers, and shared test devices. No loan gives the worker ownership of the equipment, and a loan request is different from a direct purchase claim.",
+      "device-lending_2": "Reserve a kit through the lending portal. The depot needs a pickup window, the return location, intended use, and a contact person. Reservations for visitors include the sponsoring worker. A reservation can be moved to a different office if the receiving depot accepts the transfer in advance.",
+      "device_extension": "Ask for a demonstration kit loan extension before the original loan ends. The depot can approve one extension of up to four business days.",
+      "device-lending_4": "A standard presentation kit loan lasts ten business days. The lending period begins on pickup. Shortening a loan is allowed at any time, but adjusting a pickup date does not move the original end date unless the depot changes the booking and issues a new checkout ticket.",
+      "device_return": "Return the demonstration kit and its original charger to the depot printed on the checkout ticket.",
+      "device-lending_6": "Returned items should remain in their carry cases. If another person returns the kit, give them a copy of the checkout ticket. Staff cannot close the loan record until every listed item has been scanned in. A missing charger is documented as an incomplete return, not as a new loan.",
+      "device-lending_7": "Avoid sending demonstration kits from personal shipping accounts. The depot can issue a prepaid courier label in certain locations. Save the handoff receipt. A courier delay can be included in a renewal request if the package has not already been marked as delivered.",
+      "device-lending_8": "If a device stops working, notify the equipment desk and disconnect it from any power source. Moving a kit to another reception desk is not a return unless the checkout ticket lists that desk as the depot. For an online event, close the booking when the device and its attachments have been checked back in."
+    }
+  },
+  {
+    "file": "visitor-access.txt",
+    "title": "Site Services | Visitor Entry and Temporary Access | current",
+    "workspace": "main",
+    "restricted": false,
+    "sections": {
+      "visitor-access_1": "Visitors include suppliers, trainees, and employees from another company office without local badge access. The local host is responsible for opening the visit record. Large groups need a person to greet them at reception and a mobile contact in case the room booking changes.",
+      "visitor-access_2": "Reception staff must verify the visit details before printing a pass. The guest should bring matching identification. For a recurring visit, the host can enter several dates on one record. The host is still responsible for checking access for each date and keeping the attendee list current.",
+      "visitor_time": "Register a visiting trainer or other external guest by 2 p.m. local time on the business day before arrival.",
+      "visitor-access_4": "For evening events, the visiting group should enter through the main lobby. Host arrival and registration are separate fields. Room scheduling does not open a visitor pass for an attendee. A person registered for an earlier date needs an updated booking unless the recurring pass still covers their visit.",
+      "visitor-access_5": "When a guest collects a pass, the receptionist tells them where to wait for the host. The host must escort the guest beyond reception. A pass is valid only for the approved area and expires when the visit ends. All guests should return paper visitor passes at the desk before leaving.",
+      "visitor-access_6": "If a trainer needs access to a lab, contact Site Services with the trainer's visit number and the sponsoring team. Lab entry requires a named escort who has lab clearance. A normal building visit record cannot substitute for the extra lab approval.",
+      "visitor-access_7": "The host should notify reception if a guest is delayed or must leave and return later. Passes remain tied to individual guest records. Replace a pass that shows an incorrect room or date at reception so the visit log matches the physical entry record.",
+      "visitor-access_8": "Food delivery drivers wait at the service door, while guests collect passes at the public reception desk. Catering companies working in a room during an event may need separate vendor access. The event contact should explain how to reach the loading bay without entering badge-controlled areas."
+    }
+  },
+  {
+    "file": "training-rooms-long.txt",
+    "title": "Site Services | Internal Training Room Bookings | current",
+    "workspace": "main",
+    "restricted": false,
+    "sections": {
+      "training-rooms-long_1": "Use this guide for an internal class in a room maintained by Site Services. Office teams may reserve a classroom for training and use the separate visit process for anyone without a badge. Internal classroom records do not cover evening customer receptions, outside venues, or general event vendor orders.",
+      "training-rooms-long_2": "A booking request should include head count, preferred seating setup, equipment needs, and whether a practical exercise changes the room layout. Send the working agenda to the scheduler before inviting attendees. Rooms may have several furniture plans with different capacity limits.",
+      "catering_time": "Catering for a reserved internal training room must be ordered at least four business days before the booking.",
+      "training-rooms-long_4": "Choose a delivery window that starts before the first scheduled break. For dietary requests, send quantities to the catering desk without sharing personal medical details. The room booking owner must confirm that food is permitted in the reserved space before a vendor sends a confirmation.",
+      "training-rooms-long_5": "An unconfirmed classroom reservation is released after two business days. To hold more than one room, give the scheduler a deadline for returning unneeded space. Meeting the catering order cutoff does not count as confirming a tentative room reservation.",
+      "training-rooms-long_6": "Cancel a classroom at least 36 hours before the booking starts, and tell Site Scheduling. A cancellation sent after the cutoff may lead to room setup charges. Vendor catering cancellations are handled separately and should include the original catering confirmation number.",
+      "training-rooms-long_7": "If a class is moved to another room, notify attendees about any difference in building entry. Move the catering order immediately so the provider uses the correct delivery address. A visiting trainer still needs a visitor pass under the normal timing rules, even when the class is open to the public.",
+      "training-rooms-long_8": "Clean up shared classroom displays before the next group arrives. Return borrowed presentation adapters to the checkout point on the booking ticket. Equipment shipped or borrowed separately follows the equipment pool instructions rather than the classroom room-return rules."
+    }
+  },
+  {
+    "file": "client-events.txt",
+    "title": "Customer Operations | Client Events and Outside Catering | current",
+    "workspace": "main",
+    "restricted": false,
+    "sections": {
+      "client-events_1": "Use this guide for a customer reception or hospitality event hosted in a client event space. A team meeting or internal classroom booking follows its own rules, even if one supplier handles both lunches. Enter the event sponsor, room, head count, and expected arrival time for catering staff.",
+      "client-events_2": "For external customer events, reserve catering seven business days before the event. Weekend service needs an extra delivery contact. Catering includes lunch, reception food, and beverage service. Choosing a menu does not reserve a venue or grant building access to an outside caterer.",
+      "client-events_3": "For meeting-room events, send the order number to the host and request an invoice copy after service. If the event involves visiting trainers or guest speakers, record the expected arrivals and confirm where reception will direct them. A customer event may have a different building address from internal training.",
+      "client-events_4": "Book the space before announcing any catering decisions. An event is provisional until the building team confirms the room and the sponsor has approved spending. A room change may affect the vendor delivery fee and should be logged against the order.",
+      "client-events_5": "A person from the customer events team must confirm the last guest total two business days before service. Provide dietary requirements as item counts. There is no single price for a standard menu because the venue, date, supplier and head count affect the quote. Store the approved quote with the sponsor's email.",
+      "client-events_6": "Reserve loaned technology separately through the equipment portal. Events staff can help with a projector but cannot give a guest an equipment loan extension. The depot shown on the checkout ticket is responsible for return, while the event host is responsible for the room and furniture.",
+      "client-events_7": "If an outside caterer arrives without a vendor pass, ask the venue contact where the person should wait. The loading area used for catering may be separate from guest reception. The venue host should collect vendor names in advance for all deliveries that require escorted access.",
+      "client-events_8": "Finance reviews the final event order after service. Enter any deposit, later invoice, and credit against the same event number. A prepaid lunch for a customer event is a vendor expense, not a personal meal reimbursement."
+    }
+  },
+  {
+    "file": "incident-private.txt",
+    "title": "Incident Leads | Incident Exercise Deskbook | restricted",
+    "workspace": "main",
+    "restricted": true,
+    "sections": {
+      "incident-private_1": "This handbook covers tabletop drills. It is stored separately from the public training calendar because it contains routing details. The group that plans each exercise marks the drill date and the exercise name on the control brief.",
+      "incident-private_2": "The incident lead should schedule the test window before sending instructions to the exercise observers. A rehearsal packet is distributed to the scenario leads on the morning of the drill. Control asks the coordinating lead to confirm who can join a route before sending any simulated traffic.",
+      "exercise_route": "For the Juniper Harbor exercise, use escalation route JH-DRILL-5924. Only incident leads can use this route.",
+      "incident-private_4": "The communications list for a live incident is maintained by the on-duty coordinator. Exercise escalation routes are reserved for simulation traffic. Close a simulated alert by recording the decision and the person who gave the approval in the exercise log.",
+      "incident-private_5": "When a session finishes, preserve the exercise timeline and note any problems with room access or equipment. The facilitator drafts a follow-up memo. The note should describe the role that made each decision and the information available at that point.",
+      "incident-private_6": "An observer may have access to the exercise calendar without being on the incident leads team. A coordinator can confirm attendance using the event record. Exercise timing does not grant access to the control desk schedule or the routing notes.",
+      "incident-private_7": "For a drill spanning multiple sites, the group assigns one remote observer to check that each team can contact the controller. If the contact test fails, stop simulated traffic and ask the lead to review the control sheet before resuming.",
+      "incident-private_8": "Scheduled exercise tasks sometimes share names with training rooms and client events. The control record uses the exercise name and drill date, which should match the registration message. Do not reuse a copied control sheet for a different exercise without opening a new record."
+    }
+  },
+  {
+    "file": "field-operations.txt",
+    "title": "Field Operations | Demonstration Dispatch Deskbook | separate workspace",
+    "workspace": "field",
+    "restricted": false,
+    "sections": {
+      "field-operations_1": "This guide explains equipment handoff for the field operations depot. Use it to record movements between depots and customer demonstration sites. The guide is maintained by the regional dispatch desk and applies to cases sent with a field technician rather than the normal employee equipment pool.",
+      "field-operations_2": "Use the depot inventory record to identify a kit before printing a dispatch label. Make sure the ticket shows the loading window and the handler's name. An unlabeled case must stay at the depot until the dispatcher can match it to a job number.",
+      "field_label": "The Field Operations demonstration dispatch label for Copper Lark kits is CL-FIELD-7802.",
+      "field-operations_4": "A technician signs the handoff record when collecting equipment. Scan accessories separately when a customer needs to retain one after the visit. A loan should only be closed after every item is accounted for in the site record.",
+      "field-operations_5": "For a delayed handoff, contact the dispatch desk and request a new window. The shipping provider may provide a tracking code, but the kit still needs an internal dispatch label. Keep the delivery confirmation until inventory shows the case received.",
+      "field-operations_6": "Depot supervisors can give technicians permission to move paperwork between job records. An event host cannot cancel a dispatch after it has been released. The host may request that the site team arrange a later demonstration and update the customer contact before the new date.",
+      "field-operations_7": "Do not combine general visitor passes with field job records. When a case travels across two facilities, include the next handler's name in the transfer log. An internal label for a completed job remains visible for reconciliation.",
+      "field-operations_8": "An incomplete return is assigned to the depot supervisor. Review the sign-out record and contact the technician before ordering replacements. The dispatch desk keeps a weekly record of kits that are unassigned, in transit, and ready for inspection."
+    }
+  }
+]

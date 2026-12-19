@@ -113,6 +113,10 @@ In the Streamlit screen, admins can use **Delete** beside a document and confirm
 
 The watching sender must be running with `uv run python -m app.workers.dispatch --watch`. After active jobs end and one hour passes, it removes the document's search entries and stored files. Failed removals are tried again. This delay gives an old worker time to finish a search write. Apply database migrations before starting the updated app.
 
+## Search quality evaluation
+
+For search and answer quality, see the [60-question workspace policy baseline](tests/fixtures/search_evaluation/policy/README.md). It has a synthetic corpus, labelled source passages, access checks, ranking metrics, and optional Ragas scoring.
+
 ## Database integration tests
 
 These tests create records and require a disposable PostgreSQL database. Never point them at a database containing data you need. Apply migrations to that disposable database, then set `TEST_DATABASE_URL` to its `postgresql+asyncpg` connection URL and run:

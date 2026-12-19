@@ -78,7 +78,7 @@ def score_response(case, body, chunks):
             "sources_pass": valid and covered}
 
 
-def post_with_retry(client, path, **kwargs):
+def post_with_retry(client, path, *, allowed_statuses=(), **kwargs):
     for attempt in range(3):
         started = time.perf_counter()
         response = client.post(path, **kwargs)
@@ -86,7 +86,8 @@ def post_with_retry(client, path, **kwargs):
         if response.status_code not in (429, 502, 503, 504):
             break
         time.sleep(2 ** attempt)
-    response.raise_for_status()
+    if response.status_code not in allowed_statuses:
+        response.raise_for_status()
     return response.json(), elapsed, attempt
 
 
