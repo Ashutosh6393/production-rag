@@ -5,6 +5,8 @@ import re
 from openai import OpenAI, OpenAIError
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from app.monitoring import report_openai_spend_limit
+
 logger = logging.getLogger(__name__)
 _PROTECTED = re.compile(r"[\w]+(?:[./-][\w]+)*")
 _INSTRUCTIONS = (
@@ -35,6 +37,7 @@ def rewrite_query(client: OpenAI, question: str) -> str:
             max_output_tokens=256, timeout=8.0, store=False,
         ).output_parsed
     except (OpenAIError, ValidationError) as error:
+        report_openai_spend_limit(error, operation="rewrite")
         logger.warning("Query rewriting unavailable: %s", type(error).__name__)
         return question
     if not isinstance(result, RewrittenQuery):

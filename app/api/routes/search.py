@@ -1,6 +1,7 @@
 import asyncio
 import hmac
 import logging
+from time import perf_counter
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -26,6 +27,7 @@ from app.ingestion.embeddings.batching import TokenBatcher
 from app.ingestion.embeddings.exceptions import EmbeddingProviderError
 from app.ingestion.embeddings.provider import OpenAIEmbeddingProvider
 from app.ingestion.embeddings.service import EmbeddingService
+from app.monitoring import report_search_time
 from app.retrieval.fusion import RankedPassage, reciprocal_rank_fusion
 from app.retrieval.lexical import search_lexical
 from app.retrieval.query_rewrite import rewrite_query
@@ -123,20 +125,20 @@ async def search_document(
     body: SearchRequest, request: Request, x_api_key: Annotated[str, Header()] = "",
 ) -> SearchResponse:
     settings: Settings = request.app.state.settings
+    started = perf_counter()
     statement = (await _readable_versions(request, x_api_key)).where(Document.id == body.document_id)
-    try:
-        async with request.app.state.database.session_factory.begin() as session:
-            version = await session.scalar(statement)
-    except SQLAlchemyError as error:
-        logger.warning("Search access lookup failed: %s", type(error).__name__)
-        raise HTTPException(status_code=503, detail="Search is temporarily unavailable.") from None
-    if version is None:
-        raise HTTPException(status_code=404, detail="Document not found.")
-    if settings.openai_api_key is None:
-        raise HTTPException(status_code=503, detail="OpenAI is not configured.")
-
     client = None
     try:
+        try:
+            async with request.app.state.database.session_factory.begin() as session:
+                version = await session.scalar(statement)
+        except SQLAlchemyError as error:
+            logger.warning("Search access lookup failed: %s", type(error).__name__)
+            raise HTTPException(status_code=503, detail="Search is temporarily unavailable.") from None
+        if version is None:
+            raise HTTPException(status_code=404, detail="Document not found.")
+        if settings.openai_api_key is None:
+            raise HTTPException(status_code=503, detail="OpenAI is not configured.")
         client, retrieval, answer_service = build_search_services(settings, request.app.state.vector_store)
         evidence = await asyncio.to_thread(
             retrieval.retrieve,
@@ -159,6 +161,8 @@ async def search_document(
         logger.warning("Search failed for document %s: %s", body.document_id, type(error).__name__)
         raise HTTPException(status_code=503, detail="Search is temporarily unavailable.") from None
     finally:
+        report_search_time(scope="document", seconds=perf_counter() - started,
+                           threshold=settings.monitor_slow_search_seconds)
         if client is not None:
             client.close()
 
@@ -197,6 +201,7 @@ async def search_workspace(
     body: WorkspaceSearchRequest, request: Request, x_api_key: Annotated[str, Header()] = "",
 ) -> WorkspaceSearchResponse:
     settings: Settings = request.app.state.settings
+    started = perf_counter()
     statement = await _readable_versions(request, x_api_key)
     factory = request.app.state.database.session_factory
     client = None
@@ -275,5 +280,7 @@ async def search_workspace(
         logger.warning("Workspace search failed: %s", type(error).__name__)
         raise HTTPException(status_code=503, detail="Search is temporarily unavailable.") from None
     finally:
+        report_search_time(scope="workspace", seconds=perf_counter() - started,
+                           threshold=settings.monitor_slow_search_seconds)
         if client is not None:
             client.close()

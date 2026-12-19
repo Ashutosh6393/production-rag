@@ -22,6 +22,7 @@ from app.vector_store.qdrant.client import QdrantClientManager
 from app.vector_store.qdrant.collection import QdrantCollectionManager
 from app.vector_store.qdrant.store import QdrantVectorStore
 from app.workers.document_cleanup import cleanup_pending as cleanup_archived_documents
+from app.workers.monitoring import OperationsMonitor
 from app.workers.outbox import dispatch_one, requeue_stale_message
 from app.workers.search_cleanup import cleanup_pending
 
@@ -74,10 +75,12 @@ async def requeue_pending(session_factory: Any, limit: int = 100) -> int:
 
 async def watch_pending(
     session_factory: Any, send_task: Any, *, stop: asyncio.Event, interval: float = 2, search_store=None,
-    upload_directory=None, s3_storage: S3Storage | None = None,
+    upload_directory=None, s3_storage: S3Storage | None = None, monitor: OperationsMonitor | None = None,
 ) -> None:
     """Keep sending work and retry temporary connection failures."""
     while not stop.is_set():
+        if monitor is not None:
+            await monitor.check(session_factory)
         try:
             await settle_pending(session_factory)
             await requeue_pending(session_factory)
@@ -103,14 +106,14 @@ async def watch_pending(
 
 async def run_dispatcher(
     database: Database, broker: Celery, *, watch: bool = False, search_store=None,
-    upload_directory=None, s3_storage: S3Storage | None = None,
+    upload_directory=None, s3_storage: S3Storage | None = None, monitor: OperationsMonitor | None = None,
 ) -> int:
     """Send waiting work and close both connections."""
     try:
         send_task = partial(broker.send_task, queue="prod_rag_ingestion")
         if watch:
             await watch_pending(database.session_factory, send_task, stop=asyncio.Event(), search_store=search_store,
-                                upload_directory=upload_directory, s3_storage=s3_storage)
+                                upload_directory=upload_directory, s3_storage=s3_storage, monitor=monitor)
             return 0
         return await dispatch_pending(database.session_factory, send_task)
     finally:
@@ -125,6 +128,7 @@ def main() -> None:
     parser.add_argument("--watch", action="store_true", help="Keep checking for new messages.")
     args = parser.parse_args()
     settings = get_settings()
+    logging.basicConfig(level=logging.INFO)
     database = Database(settings)
     broker = Celery("prod_rag", broker=settings.celery_broker_url.get_secret_value())
     client = None
@@ -138,9 +142,10 @@ def main() -> None:
             storage = create_s3_storage(settings)
         else:
             store = None
+        monitor = OperationsMonitor(settings) if args.watch else None
         count = asyncio.run(run_dispatcher(database, broker, watch=args.watch, search_store=store,
                                            upload_directory=settings.local_upload_directory,
-                                           s3_storage=storage))
+                                           s3_storage=storage, monitor=monitor))
     except KeyboardInterrupt:
         return
     finally:

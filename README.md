@@ -161,6 +161,22 @@ Set `BACKGROUND_PROCESSING_ENABLED=true` in `.env` and restart the API. Uploadin
 
 The job status includes the number of attempts and the maximum allowed. For a waiting download retry, `retry_at` is the earliest time another attempt may start. Known error codes indicate a failed download, processing failure, or lost worker. Raw error messages are not returned.
 
+## Operations alerts
+
+Look for `alert=` in the API, worker, and sender logs. Run `uv run python -m app.workers.dispatch --watch` for the upload and worker checks. It checks about every 15 seconds.
+
+| Alert | Default trigger | Where it appears |
+| --- | --- | --- |
+| `stuck_upload` | A job waits 15 minutes after it becomes eligible, runs for 15 minutes, or loses its claim. A direct upload also trips the alert if its current step has taken 15 minutes. Jobs waiting for a delayed retry use the time that retry becomes eligible. | Sender |
+| `worker_stopped` | Background uploads are enabled and no worker for the shared queue has refreshed its signal. Workers write the signal every 15 seconds. It expires after 45 seconds. | Sender |
+| `failed_job` | The sender sees a new terminal failure among jobs completed in the last five minutes. | Sender |
+| `slow_search` | A workspace or one-file search takes at least 10 seconds. | API |
+| `openai_spend_limit` | OpenAI rejects an embedding, answer, or rewrite call with a spending or quota error. | API or worker |
+
+Adjust the thresholds with `MONITOR_STUCK_UPLOAD_SECONDS`, `MONITOR_SLOW_SEARCH_SECONDS`, and `MONITOR_WORKER_HEARTBEAT_SECONDS`. Use the same heartbeat interval for the worker and sender. The worker alert covers loss of the whole queue's worker pool. It cannot tell which worker is missing when others still report. A Redis outage has its own `worker_check_failed` alert.
+
+These alerts go to logs. They contain no question text, file contents, or provider error bodies. The OpenAI alert detects blocked requests. It does not estimate the remaining budget or warn before the provider blocks a request.
+
 This path is experimental. It can use local files or private S3 storage. Interrupted jobs are marked failed by the watching sender. Failures after document processing starts and index cleanup are not retried automatically. The watching sender sends a pending job again if it remains unclaimed for five minutes. This can produce repeated queue messages while a queue is slow; only one worker can claim the job.
 
 The live background test uses the configured OpenAI key and makes paid API calls. Set `TEST_LIVE_OPENAI=1`, `TEST_DATABASE_URL`, and `TEST_REDIS_URL` only for disposable test services, then run `uv run pytest tests/integration/test_live_background.py`. It creates and removes a unique Redis queue and Qdrant collection. To test private storage too, set `TEST_LIVE_S3=1` and the disposable `TEST_S3_*` values; the test removes its own object.

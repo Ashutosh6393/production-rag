@@ -1,7 +1,9 @@
 import asyncio
+from threading import Event, Thread
 from uuid import UUID
 
 from celery import Celery
+from celery.signals import worker_ready, worker_shutdown
 
 from app.config import get_settings
 from app.db.session import Database
@@ -12,10 +14,33 @@ from app.storage.s3 import create_s3_storage
 from app.vector_store.qdrant.client import QdrantClientManager
 from app.vector_store.qdrant.collection import QdrantCollectionManager
 from app.vector_store.qdrant.store import QdrantVectorStore
+from app.workers.monitoring import write_worker_heartbeat
 from app.workers.processing import process_job
 
 celery_app = Celery("prod_rag", broker=get_settings().celery_broker_url.get_secret_value())
 celery_app.conf.update(task_default_queue="prod_rag_ingestion", task_acks_late=True, worker_prefetch_multiplier=1)
+_heartbeat_stop = Event()
+_heartbeat_thread: Thread | None = None
+
+
+@worker_ready.connect
+def start_monitoring_heartbeat(sender, **_kwargs) -> None:
+    global _heartbeat_thread
+    if sender.app is not celery_app or (_heartbeat_thread and _heartbeat_thread.is_alive()):
+        return
+    settings = get_settings()
+    _heartbeat_stop.clear()
+    _heartbeat_thread = Thread(
+        target=write_worker_heartbeat, name="ingestion-heartbeat", daemon=True,
+        args=(settings.celery_broker_url.get_secret_value(), settings.monitor_worker_heartbeat_seconds, _heartbeat_stop),
+    )
+    _heartbeat_thread.start()
+
+
+@worker_shutdown.connect
+def stop_monitoring_heartbeat(sender, **_kwargs) -> None:
+    if sender.app is celery_app:
+        _heartbeat_stop.set()
 
 
 async def run_worker_job(tenant_id: UUID, job_id: UUID) -> bool:

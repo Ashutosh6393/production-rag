@@ -22,6 +22,7 @@ from app.ingestion.embeddings.exceptions import (
     EmbeddingUnavailableError,
 )
 from app.ingestion.embeddings.schemas import EmbeddingBatchResult
+from app.monitoring import report_openai_spend_limit
 
 
 class OpenAIEmbeddingProvider(EmbeddingProvider):
@@ -57,6 +58,7 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             )
 
         except RateLimitError as exc:
+            report_openai_spend_limit(exc, operation="embedding")
             raise EmbeddingRateLimitError("OpenAI embedding rate limit exceeded.") from exc
 
         except AuthenticationError as exc:
@@ -66,9 +68,11 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
             raise EmbeddingUnavailableError("Unable to connect to OpenAI embedding service.") from exc
 
         except BadRequestError as exc:
+            report_openai_spend_limit(exc, operation="embedding")
             raise EmbeddingRequestError("OpenAI rejected the embedding request.") from exc
 
         except APIStatusError as exc:
+            report_openai_spend_limit(exc, operation="embedding")
             if exc.status_code >= 500:
                 raise EmbeddingUnavailableError("OpenAI embedding service encountered a server error.") from exc
 

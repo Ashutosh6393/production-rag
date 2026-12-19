@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     s3_access_key: SecretStr | None = None
     s3_secret_key: SecretStr | None = None
     background_processing_enabled: bool = False
+    monitor_stuck_upload_seconds: int = Field(default=900, ge=1, le=86400)
+    monitor_slow_search_seconds: float = Field(default=10, gt=0, le=300)
+    monitor_worker_heartbeat_seconds: int = Field(default=15, ge=1, le=60)
     ocr_enabled: bool = False
     ocr_language: str = Field(default="eng", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_]+(?:\+[A-Za-z0-9_]+)*$")
     ocr_tessdata_dir: Path | None = None

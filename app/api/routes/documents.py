@@ -24,6 +24,7 @@ from app.db.models.document_version import DocumentVersion
 from app.db.models.enums import DocumentACLPrincipalType, DocumentPermission, DocumentVersionStatus
 from app.db.models.tenant import Tenant
 from app.ingestion.detector import DocumentFormatDetector
+from app.ingestion.embeddings.exceptions import EmbeddingProviderError
 from app.ingestion.exceptions import InvalidDocumentError
 from app.ingestion.parsers.docx import DOCXParser
 
@@ -413,6 +414,8 @@ async def upload_document(
             except (DocumentLifecycleError, SQLAlchemyError):
                 logger.warning("Could not mark document version %s failed", version.id)
             logger.warning("PDF download failed for document version %s: %s", version.id, type(error).__name__)
+        elif isinstance(error, EmbeddingProviderError):
+            logger.warning("Embedding failed for document version %s: %s", version.id, type(error).__name__)
         else:
             logger.exception("PDF processing failed for document version %s", version.id)
         return JSONResponse(

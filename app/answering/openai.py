@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from app.answering.exceptions import AnswerProviderError
 from app.answering.schemas import GeneratedAnswer
+from app.monitoring import report_openai_spend_limit
 from app.vector_store.schemas import VectorSearchResult
 
 
@@ -46,6 +47,7 @@ class OpenAIAnswerProvider:
                 max_output_tokens=400,
             )
         except (OpenAIError, ValidationError) as exc:
+            report_openai_spend_limit(exc, operation="answer")
             raise AnswerProviderError("Unable to generate an answer from the retrieved evidence.") from exc
 
         parsed = response.output_parsed
