@@ -70,6 +70,7 @@ class DocumentProcessingService:
         source_name: str | None = None,
         claim_job_id: UUID | None = None,
         claim_owner: str | None = None,
+        fresh_search_write: bool = False,
     ) -> None:
         """Extract, store, index, verify, and publish one uploaded document version."""
         if (claim_job_id is None) != (claim_owner is None):
@@ -79,7 +80,7 @@ class DocumentProcessingService:
         ):
             raise ValueError("Invalid job claim.")
         lifecycle = self._lifecycle_service
-        search_write_id = uuid4() if claim_job_id is not None else version_id
+        search_write_id = uuid4() if claim_job_id is not None or fresh_search_write else version_id
         claim = {"tenant_id": tenant_id, "document_id": document_id, "version_id": version_id,
                  "job_id": claim_job_id, "owner": claim_owner}
         try:
@@ -145,7 +146,7 @@ class DocumentProcessingService:
                     version_id=version_id,
                     target_status=DocumentVersionStatus.READY,
                 )
-                if claim_job_id is not None:
+                if search_write_id != version_id:
                     version.search_write_id = search_write_id
                 await lifecycle.publish_version(
                     session,

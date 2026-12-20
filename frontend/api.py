@@ -39,7 +39,7 @@ class APIClient:
             raise APIError("Sign in again.", 401)
         if response.status_code == 403:
             raise APIError("You do not have access to do that.", 403)
-        if response.status_code == 413:
+        if response.status_code in (409, 413):
             try:
                 detail = response.json().get("detail")
             except (ValueError, AttributeError):
@@ -47,8 +47,14 @@ class APIClient:
             messages = {
                 "Document exceeds the upload size limit.": "File exceeds the upload size limit.",
                 "PDF exceeds the page limit.": "PDF exceeds the page limit.",
+                "An upload is already in progress for this document.": "This document already has an upload in progress.",
+                "There is no failed upload to retry.": "There is no failed upload to retry.",
+                "The saved file is unavailable. Choose a replacement file.":
+                    "The saved file is unavailable. Choose a replacement file.",
             }
-            raise APIError(messages.get(detail, "Upload rejected by a file or page limit."), 413)
+            fallback = ("Upload rejected by a file or page limit." if response.status_code == 413
+                        else "This action is unavailable right now. Refresh the page and try again.")
+            raise APIError(messages.get(detail, fallback) if isinstance(detail, str) else fallback, response.status_code)
         if not 200 <= response.status_code < 300:
             raise APIError("The request could not be completed.", response.status_code)
         if response.status_code == 204 or (response.status_code == 202 and not response.content):
@@ -59,11 +65,14 @@ class APIClient:
             raise APIError("The app service returned an invalid response.") from None
 
 
-def upload_document(client: APIClient, filename: str, content: bytes, *, workspace: str | None):
+def upload_document(
+    client: APIClient, filename: str, content: bytes, *, workspace: str | None, document_id: str | None = None,
+):
     types = {".pdf": "application/pdf", ".txt": "text/plain", ".html": "text/html", ".htm": "text/html",
              ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
     suffix = PurePath(filename).suffix.lower()
     if suffix not in types or not filename.isascii() or any(ord(c) < 32 or ord(c) == 127 for c in filename):
         raise ValueError("Use a supported file with a simple filename.")
-    return client.request("POST", "/documents", workspace=workspace, content=content,
+    path = "/documents" if document_id is None else f"/documents/{document_id}/versions"
+    return client.request("POST", path, workspace=workspace, content=content,
                           headers={"Content-Type": types[suffix], "X-Filename": filename})

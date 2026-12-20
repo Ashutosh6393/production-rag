@@ -1,9 +1,10 @@
 from typing import ClassVar
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.models.chunk import Chunk
 from app.db.models.document import Document
 from app.db.models.document_version import DocumentVersion
 from app.db.models.enums import DocumentVersionStatus
@@ -117,6 +118,24 @@ class DocumentLifecycleService:
         version.status = target_status
         await session.flush()
         return version
+
+    async def requeue_failed_version(
+        self, session: AsyncSession, *, document: Document, version: DocumentVersion
+    ) -> None:
+        """Clear partial chunks from a failed version of a locked document."""
+        self._require_transaction(session)
+        if (document.archived_at is not None or document.published_version_id == version.id
+                or document.tenant_id != version.tenant_id or document.id != version.document_id
+                or version.status is not DocumentVersionStatus.FAILED or not self._has_source_details(version)):
+            raise DocumentLifecycleError("Only an unpublished failed upload with its saved source can be retried.")
+
+        await session.execute(delete(Chunk).where(
+            Chunk.tenant_id == version.tenant_id,
+            Chunk.document_id == version.document_id,
+            Chunk.document_version_id == version.id,
+        ))
+        version.status = DocumentVersionStatus.QUEUED
+        await session.flush()
 
     async def publish_version(
         self,

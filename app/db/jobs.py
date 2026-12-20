@@ -16,7 +16,7 @@ from app.db.models import (
 
 
 async def enqueue_document(
-    session: AsyncSession, *, tenant_id: UUID, document_id: UUID, version_id: UUID
+    session: AsyncSession, *, tenant_id: UUID, document_id: UUID, version_id: UUID, retry: bool = False
 ) -> IngestionJob:
     """Save a job and its outgoing message in the caller's transaction."""
     if not session.in_transaction():
@@ -32,13 +32,18 @@ async def enqueue_document(
     if version is None or version.status is not DocumentVersionStatus.QUEUED:
         raise ValueError("A queued document version belonging to the tenant is required.")
 
-    existing = await session.scalar(
+    existing_jobs = (
         select(IngestionJob).where(
             IngestionJob.tenant_id == tenant_id,
             IngestionJob.document_id == document_id,
             IngestionJob.document_version_id == version_id,
         )
     )
+    if retry:
+        existing_jobs = existing_jobs.where(
+            IngestionJob.status.in_((IngestionJobStatus.PENDING, IngestionJobStatus.RUNNING))
+        )
+    existing = await session.scalar(existing_jobs)
     if existing is not None:
         return existing
 

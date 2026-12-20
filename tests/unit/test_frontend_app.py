@@ -657,3 +657,38 @@ def test_document_access_list_shows_emails_not_ids(monkeypatch):
     assert not any("other:" in row or "missing:" in row for row in rows)
 
 
+
+
+def test_admin_can_retry_and_replace_from_document_list(monkeypatch):
+    from types import SimpleNamespace
+
+    import streamlit as st
+
+    from frontend.api import APIClient
+
+    posts = []
+    item = {"document_id": "doc-1", "title": "Travel", "published_version_id": "v1",
+            "published_filename": "travel-old.txt", "original_filename": "travel-update.txt", "status": "FAILED"}
+
+    def request(self, method, path, **kwargs):
+        if path == "/documents":
+            return {"documents": [item], "next_after": None}
+        assert method == "POST"
+        posts.append((path, kwargs.get("content")))
+        return {"status": "READY"}
+
+    monkeypatch.setattr(APIClient, "request", request)
+    monkeypatch.setattr(st, "file_uploader", lambda label, **kwargs: (
+        SimpleNamespace(name="replacement.txt", getvalue=lambda: b"New policy")
+        if label == "Choose a replacement file" else None))
+    app = AppTest.from_file("../../frontend/app.py", default_timeout=20)
+    app.secrets["frontend"] = {"mode": "local", "api_url": "http://localhost:8000", "local_api_key": "test-key"}
+    app.run()
+    assert not app.exception
+    assert "travel-old.txt" in app.selectbox[0].options
+    app.button(key="retry_document_doc-1").click().run()
+    assert posts == [("/documents/doc-1/retry", None)]
+    app.button(key="replace_document_doc-1").click().run()
+    app.button(key="submit_replacement_doc-1").click().run()
+    assert not app.exception
+    assert posts == [("/documents/doc-1/retry", None), ("/documents/doc-1/versions", b"New policy")]

@@ -94,9 +94,19 @@ if st.session_state.get("document_scope") != scope:
     st.session_state.job_notice = None
     st.session_state.job_paused = False
     st.session_state.delete_confirmation_id = None
+    st.session_state.replacement_document_id = None
     st.session_state.document_notice = None
 if st.session_state.get("document_notice"):
     st.success(st.session_state.document_notice)
+
+
+def track_upload(result, *, refresh_documents=False):
+    st.session_state.upload_job = result.get("job_id")
+    st.session_state.job_paused = False
+    st.session_state.job_notice = None
+    st.session_state.refresh_documents = refresh_documents
+
+
 if is_admin:
     uploaded = st.file_uploader("Choose a file", type=["pdf", "docx", "txt", "html", "htm"],
                                max_upload_size=10)
@@ -104,9 +114,7 @@ if is_admin:
         try:
             with st.spinner("Uploading and processing your document..."):
                 result = upload_document(client, uploaded.name, uploaded.getvalue(), workspace=workspace)
-            st.session_state.upload_job = result.get("job_id")
-            st.session_state.job_paused = False
-            st.session_state.job_notice = None
+            track_upload(result)
             st.success("Upload received. Status: " + result["status"])
         except (APIError, ValueError) as error:
             st.error(str(error))
@@ -140,6 +148,8 @@ if st.session_state.get("upload_job"):
                     st.session_state.upload_job = None
                     st.session_state.job_notice = (("success", "Your document is ready.") if status == "SUCCEEDED"
                                                    else ("error", "Document processing did not finish."))
+                    if st.session_state.get("refresh_documents"):
+                        st.rerun()
                     kind, message = st.session_state.job_notice
                     (st.success if kind == "success" else st.error)(message)
                 else:
@@ -156,12 +166,44 @@ try:
         st.info("No documents on this page." + (" Upload one to get started." if is_admin else ""))
     for item in documents:
         document_id = item["document_id"]
-        name, state, *actions = st.columns([4, 1, 1] if is_admin else [4, 1])
+        status = item.get("status") or ("READY" if item["published_version_id"] else "NOT READY")
+        name, state, *actions = st.columns([4, 2, 2] if is_admin else [4, 2])
         name.text(item.get("original_filename") or item["title"])
-        state.caption((item.get("status") or ("READY" if item["published_version_id"] else "NOT READY")).replace("_", " ").title())
+        state.caption(status.replace("_", " ").title())
+        if item["published_version_id"] and status != "READY":
+            name.caption(f"Still searchable: {item.get('published_filename') or item['title']}")
         if is_admin and actions[0].button("Delete", key=f"delete_document_{document_id}"):
             st.session_state.delete_confirmation_id = document_id
             st.rerun()
+        if is_admin and status in ("READY", "FAILED", "CANCELLED"):
+            if actions[0].button("Replace file", key=f"replace_document_{document_id}"):
+                st.session_state.replacement_document_id = document_id
+            if status == "FAILED" and actions[0].button("Retry upload", key=f"retry_document_{document_id}"):
+                try:
+                    result = client.request("POST", f"/documents/{document_id}/retry", workspace=workspace)
+                    track_upload(result, refresh_documents=True)
+                    st.session_state.document_notice = "Upload retry started."
+                    st.rerun()
+                except APIError as error:
+                    st.error(str(error))
+            if st.session_state.get("replacement_document_id") == document_id:
+                replacement = st.file_uploader("Choose a replacement file", type=["pdf", "docx", "txt", "html", "htm"],
+                                               max_upload_size=10, key=f"replacement_file_{document_id}")
+                submit, cancel_replacement = st.columns(2)
+                if submit.button("Upload replacement", key=f"submit_replacement_{document_id}",
+                                 disabled=replacement is None):
+                    try:
+                        result = upload_document(client, replacement.name, replacement.getvalue(),
+                                                 workspace=workspace, document_id=document_id)
+                        track_upload(result, refresh_documents=True)
+                        st.session_state.replacement_document_id = None
+                        st.session_state.document_notice = "Replacement uploaded."
+                        st.rerun()
+                    except (APIError, ValueError) as error:
+                        st.error(str(error))
+                if cancel_replacement.button("Cancel replacement", key=f"cancel_replacement_{document_id}"):
+                    st.session_state.replacement_document_id = None
+                    st.rerun()
         if st.session_state.get("delete_confirmation_id") == document_id:
             st.warning(f"Delete {item.get('original_filename') or item['title']}? This hides it now. "
                        "Search data and stored files are removed after cleanup.")
@@ -183,7 +225,7 @@ try:
     if st.session_state.document_after and st.button("First page"):
         st.session_state.document_after = None
         st.rerun()
-    ready = {item["document_id"]: item.get("original_filename") or item["title"]
+    ready = {item["document_id"]: item.get("published_filename") or item.get("original_filename") or item["title"]
              for item in documents if item["published_version_id"]}
     if mode == "auth0" and is_admin:
         with st.sidebar.expander("Document access"):
