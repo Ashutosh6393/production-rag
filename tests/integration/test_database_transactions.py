@@ -3,12 +3,21 @@ import os
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.jobs import enqueue_document
 from app.db.lifecycle import DocumentLifecycleNotFoundError, DocumentLifecycleService
-from app.db.models import Document, DocumentVersion, DocumentVersionStatus, IngestionJob, OutboxEvent, Tenant
+from app.db.models import (
+    Chunk,
+    Document,
+    DocumentVersion,
+    DocumentVersionStatus,
+    IngestionJob,
+    OutboxEvent,
+    SearchWriteAttempt,
+    Tenant,
+)
 
 
 @pytest.fixture
@@ -31,7 +40,12 @@ def database_url(monkeypatch):
         engine = create_async_engine(url)
         try:
             async with engine.begin() as connection:
-                await connection.execute(delete(OutboxEvent).where(OutboxEvent.tenant_id.in_(created_tenants)))
+                # Other tests inspect all jobs and messages in this database.
+                await connection.execute(update(Document).where(Document.tenant_id.in_(created_tenants))
+                                         .values(published_version_id=None))
+                for model in (OutboxEvent, SearchWriteAttempt, IngestionJob, Chunk, DocumentVersion, Document):
+                    await connection.execute(delete(model).where(model.tenant_id.in_(created_tenants)))
+                await connection.execute(delete(Tenant).where(Tenant.id.in_(created_tenants)))
         finally:
             await engine.dispose()
 

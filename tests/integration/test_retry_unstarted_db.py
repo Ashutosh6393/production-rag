@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.jobs import claim_job, enqueue_document, retry_unstarted_job
@@ -31,11 +31,13 @@ def test_unstarted_retry_is_claimed_bounded_and_atomic(tmp_path):
     async def check():
         engine = create_async_engine(url)
         factory = async_sessionmaker(engine, expire_on_commit=False)
+        tenant_ids = []
         try:
             async with factory.begin() as session:
                 tenant = Tenant(name="Retry test", slug=f"retry-{uuid4().hex}")
                 session.add(tenant)
                 await session.flush()
+                tenant_ids.append(tenant.id)
                 document = Document(tenant_id=tenant.id, title="Retry test")
                 session.add(document)
                 await session.flush()
@@ -76,6 +78,7 @@ def test_unstarted_retry_is_claimed_bounded_and_atomic(tmp_path):
                 other = Tenant(name="Other tenant", slug=f"other-{uuid4().hex}")
                 session.add(other)
                 await session.flush()
+                tenant_ids.append(other.id)
                 session.add(OutboxEvent(tenant_id=other.id, event_type="document.ingestion.requested",
                                         payload={"job_id": str(job_id)}))
                 await session.flush()
@@ -121,6 +124,10 @@ def test_unstarted_retry_is_claimed_bounded_and_atomic(tmp_path):
                             available_at=func.clock_timestamp() - timedelta(seconds=1)))
             processor.process_version.assert_not_awaited()
         finally:
+            async with factory.begin() as session:
+                for model in (OutboxEvent, IngestionJob, DocumentVersion, Document):
+                    await session.execute(delete(model).where(model.tenant_id.in_(tenant_ids)))
+                await session.execute(delete(Tenant).where(Tenant.id.in_(tenant_ids)))
             await engine.dispose()
 
     asyncio.run(check())
